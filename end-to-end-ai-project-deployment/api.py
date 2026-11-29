@@ -3,6 +3,8 @@ FastAPI Backend for End-to-End AI Churn Prediction Service.
 Features:
 - Strict Pydantic v2 input validation (forbids extra fields, non-finite floats, booleans, out-of-range values).
 - Structured logging omitting sensitive customer data.
+- Request observability middleware tracking latency, rates, and status distributions.
+- In-memory monitoring endpoints (/metrics/summary, /metrics/recent).
 - Health / readiness check verifying model availability.
 - Single and batch inference routes.
 - Persistent SQLite prediction history logging and retrieval.
@@ -10,8 +12,9 @@ Features:
 - CORS middleware for frontend and web client connectivity.
 """
 import logging
+import time
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, HTTPException, Query, Request, status
+from fastapi import FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
@@ -20,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 import database
 import engine
 from engine import predict, is_model_ready, get_model_metadata
+import monitoring
 
 # Configure structured logging
 logging.basicConfig(
@@ -33,9 +37,9 @@ app = FastAPI(
     description=(
         "Production-ready MLOps API for customer churn probability inference. "
         "Provides strict validation, health readiness probing, batch scoring, "
-        "persistent prediction history, and educational baseline provenance."
+        "persistent prediction history, and real-time observability metrics."
     ),
-    version="1.1.0",
+    version="1.2.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -49,6 +53,38 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+# --- Observability Middleware ---
+
+@app.middleware("http")
+async def monitor_requests_middleware(request: Request, call_next) -> Response:
+    start_time = time.perf_counter()
+    status_code = 500
+    try:
+        response = await call_next(request)
+        status_code = response.status_code
+        return response
+    except Exception as exc:
+        status_code = 500
+        monitoring.record_request(
+            method=request.method,
+            path=request.url.path,
+            status_code=500,
+            latency_ms=(time.perf_counter() - start_time) * 1000,
+            error_detail="Internal server error"
+        )
+        raise exc
+    finally:
+        duration_ms = (time.perf_counter() - start_time) * 1000
+        monitoring.record_request(
+            method=request.method,
+            path=request.url.path,
+            status_code=status_code,
+            latency_ms=duration_ms
+        )
+
+
+# --- Input & Output Schemas ---
 
 class PredictionInput(BaseModel):
     model_config = ConfigDict(
@@ -194,16 +230,17 @@ async def generic_exception_handler(request: Request, exc: Exception):
     )
 
 
-# --- Endpoints ---
+# --- Core Endpoints ---
 
 @app.get("/", tags=["General"])
 def root() -> Dict[str, Any]:
     return {
         "service": "Customer Churn Prediction API",
-        "version": "1.1.0",
+        "version": "1.2.0",
         "health": "/health",
         "documentation": "/docs",
-        "history": "/history"
+        "history": "/history",
+        "metrics": "/metrics/summary"
     }
 
 
@@ -230,7 +267,6 @@ def create_prediction(body: PredictionInput):
     try:
         result = predict(body.tenure_months, body.monthly_charges_usd)
         
-        # Persist to database upon successful inference
         try:
             cid = body.customer_id if body.customer_id and body.customer_id.strip() else "SINGLE-USER"
             database.insert_prediction(
@@ -289,7 +325,6 @@ def create_batch_prediction(body: BatchPredictionRequest):
                 "model_version": model_ver
             })
 
-        # Persist batch to database
         try:
             database.insert_batch_predictions(db_records)
         except Exception as db_err:
@@ -360,3 +395,23 @@ def clear_prediction_history(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Could not clear prediction history"
         )
+
+
+# --- Monitoring & Observability Endpoints ---
+
+@app.get("/metrics/summary", tags=["Observability"])
+def get_metrics_summary():
+    """Returns operational observability summary: requests, rates, latencies, and uptime."""
+    m_ready = engine.is_model_ready()
+    m_ver = "unknown"
+    try:
+        m_ver = engine.get_model_metadata().get("version", "unknown")
+    except Exception:
+        pass
+    return monitoring.get_summary(model_ready=m_ready, model_version=m_ver)
+
+
+@app.get("/metrics/recent", tags=["Observability"])
+def get_metrics_recent():
+    """Returns bounded buffer of recent request and error events (no sensitive payload data)."""
+    return monitoring.get_recent()

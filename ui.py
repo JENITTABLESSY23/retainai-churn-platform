@@ -4,6 +4,7 @@ Modern SaaS Dashboard featuring:
 - Single Customer Real-Time Prediction
 - Batch Customer CSV Upload, Validation, Prediction & Export
 - Persistent Prediction History with Search, Filter, Export & Safe Clear
+- API Monitoring & Observability Dashboard (Uptime, Latency, Status Codes & Event Logs)
 - Deep green accents, responsive layout, and live health monitoring.
 """
 from datetime import date, datetime
@@ -277,8 +278,6 @@ if "monthly_charges" not in st.session_state:
     st.session_state.monthly_charges = 70.0
 if "batch_results" not in st.session_state:
     st.session_state.batch_results = None
-if "history_refresh_key" not in st.session_state:
-    st.session_state.history_refresh_key = 0
 
 
 def check_api_health(api_base: str):
@@ -294,6 +293,17 @@ def check_api_health(api_base: str):
         return False, {"error": "Service Unreachable"}, 0
 
 
+def format_uptime(seconds: int) -> str:
+    hours = seconds // 3600
+    minutes = (seconds % 3600) // 60
+    secs = seconds % 60
+    if hours > 0:
+        return f"{hours}h {minutes}m {secs}s"
+    elif minutes > 0:
+        return f"{minutes}m {secs}s"
+    return f"{secs}s"
+
+
 def validate_and_parse_csv(df: pd.DataFrame) -> Tuple[bool, List[Dict[str, Any]], List[str]]:
     errors: List[str] = []
     if df is None or df.empty:
@@ -302,18 +312,15 @@ def validate_and_parse_csv(df: pd.DataFrame) -> Tuple[bool, List[Dict[str, Any]]
     if len(df) > 1000:
         return False, [], [f"File exceeds maximum batch limit of 1000 rows (found {len(df)} rows)."]
 
-    # Check for duplicate columns
     cols_lower = [str(c).strip().lower() for c in df.columns]
     if len(cols_lower) != len(set(cols_lower)):
         return False, [], ["CSV header contains duplicate column names."]
 
-    # Required columns check
     req_cols = {"tenure_months", "monthly_charges_usd"}
     missing = req_cols - set(cols_lower)
     if missing:
         return False, [], [f"Missing required column(s): {', '.join(sorted(missing))}. Expected 'tenure_months' and 'monthly_charges_usd'."]
 
-    # Map column names case-insensitively
     col_map = {str(c).strip().lower(): c for c in df.columns}
     tenure_col = col_map["tenure_months"]
     charges_col = col_map["monthly_charges_usd"]
@@ -425,7 +432,7 @@ with st.sidebar:
     - **Single Route**: `POST /predict`
     - **Batch Route**: `POST /predict/batch`
     - **History Route**: `GET /history`
-    - **Storage**: SQLite Persistent DB
+    - **Metrics Route**: `GET /metrics/summary`
     - **Engine**: FastAPI + Pydantic v2
     """)
 
@@ -445,11 +452,12 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# --- Organized Tabs: Single, Batch, and History ---
-tab_single, tab_batch, tab_history = st.tabs([
+# --- Organized Tabs: Single, Batch, History, and Monitoring ---
+tab_single, tab_batch, tab_history, tab_monitoring = st.tabs([
     "👤 Single Customer Prediction",
     "📁 Batch Churn Prediction",
-    "📜 Prediction History"
+    "📜 Prediction History",
+    "📊 API Monitoring"
 ])
 
 
@@ -533,7 +541,6 @@ with tab_single:
                             predicted_label = data.get("predicted_class", "Likely to Churn" if is_churn else "Unlikely to Churn")
                             model_ver = data.get("model_version", "unknown")
 
-                            # Dynamic result card
                             if is_churn:
                                 st.markdown(f"""
                                 <div class="risk-banner-high">
@@ -557,10 +564,8 @@ with tab_single:
                                 </div>
                                 """, unsafe_allow_html=True)
 
-                            # Probability Meter
                             st.progress(min(max(prob, 0.0), 1.0))
 
-                            # Compact Metrics Summary
                             m1, m2, m3 = st.columns(3)
                             with m1:
                                 st.markdown(f"""
@@ -584,7 +589,6 @@ with tab_single:
                                 </div>
                                 """, unsafe_allow_html=True)
 
-                            # Actionable Next Steps
                             st.markdown("<div style='margin-top: 12px;'></div>", unsafe_allow_html=True)
                             if is_churn:
                                 st.warning(
@@ -848,7 +852,6 @@ with tab_history:
     <div class="card-subtitle">Review, search, and export previously generated predictions stored securely in SQLite.</div>
     """, unsafe_allow_html=True)
 
-    # Search & Filter Controls
     with st.expander("🔍 Filter & Search Prediction Records", expanded=True):
         f_col1, f_col2, f_col3, f_col4 = st.columns(4)
         
@@ -861,7 +864,6 @@ with tab_history:
         with f_col4:
             filter_limit = st.selectbox("Records Limit", [50, 100, 250, 500, 1000], index=1)
 
-    # Fetch history data from backend API
     history_params: Dict[str, Any] = {"limit": filter_limit, "offset": 0}
     if filter_search.strip():
         history_params["customer_id"] = filter_search.strip()
@@ -890,7 +892,6 @@ with tab_history:
         avg_prob_pct = round(avg_prob * 100.0, 1)
         records = history_data.get("records", [])
 
-        # History Summary Metrics
         hs1, hs2, hs3, hs4 = st.columns(4)
         with hs1:
             st.markdown(f"""
@@ -924,7 +925,6 @@ with tab_history:
         st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
 
         if records:
-            # Build DataFrame for display
             h_rows = []
             for r in records:
                 prob = float(r.get("churn_probability", 0.0))
@@ -932,7 +932,6 @@ with tab_history:
                 is_churn = r.get("prediction", 0) == 1
                 risk_label = "⚠️ High Risk" if is_churn else "✅ Low Risk"
                 
-                # Format timestamp
                 raw_ts = str(r.get("timestamp_utc", ""))
                 formatted_ts = raw_ts.replace("T", " ")[:19] if "T" in raw_ts else raw_ts
 
@@ -966,7 +965,6 @@ with tab_history:
             ]
             st.dataframe(history_df[display_history_cols], use_container_width=True, height=320)
 
-            # Export and Management Controls
             col_exp, col_clear = st.columns([2, 1.2], gap="large")
             
             with col_exp:
@@ -1027,3 +1025,192 @@ with tab_history:
                 </div>
             </div>
             """, unsafe_allow_html=True)
+
+
+# ==============================================================================
+# TAB 4: API MONITORING & OBSERVABILITY DASHBOARD
+# ==============================================================================
+with tab_monitoring:
+    col_m_head, col_m_refresh = st.columns([3, 1])
+    with col_m_head:
+        st.markdown("""
+        <div class="card-title">📊 Real-Time API Monitoring & Observability</div>
+        <div class="card-subtitle">Live request telemetry, endpoint volumes, latency percentiles, and active process health.</div>
+        """, unsafe_allow_html=True)
+    with col_m_refresh:
+        if st.button("🔄 Refresh Telemetry", use_container_width=True):
+            st.rerun()
+
+    # Fetch live telemetry from FastAPI backend
+    metrics_summary = None
+    metrics_recent = None
+    try:
+        m_resp = requests.get(f"{api_url}/metrics/summary", timeout=3.0)
+        if m_resp.status_code == 200:
+            metrics_summary = m_resp.json()
+        rec_resp = requests.get(f"{api_url}/metrics/recent", timeout=3.0)
+        if rec_resp.status_code == 200:
+            metrics_recent = rec_resp.json()
+    except requests.exceptions.RequestException as e:
+        st.error(f"🔌 Could not connect to FastAPI monitoring endpoint at `{api_url}/metrics/summary`: {str(e)}")
+
+    if metrics_summary:
+        uptime_fmt = format_uptime(metrics_summary.get("uptime_seconds", 0))
+        m_ready = metrics_summary.get("model_ready", False)
+        m_ver = metrics_summary.get("model_version", "unknown")
+        tot_req = metrics_summary.get("total_requests", 0)
+        succ_req = metrics_summary.get("successful_requests", 0)
+        fail_req = metrics_summary.get("failed_requests", 0)
+        succ_rate = metrics_summary.get("success_rate_pct", 100.0)
+        pred_traffic = metrics_summary.get("prediction_traffic_requests", 0)
+        avg_lat = metrics_summary.get("avg_latency_ms", 0.0)
+        p95_lat = metrics_summary.get("p95_latency_ms", 0.0)
+
+        # Row 1: System Status & Performance
+        mc1, mc2, mc3, mc4 = st.columns(4)
+        with mc1:
+            st.markdown(f"""
+            <div class="metric-chip">
+                <div class="metric-chip-label">Server State & Model</div>
+                <div class="metric-chip-value" style="color:#047857;">● { 'Ready (' + m_ver + ')' if m_ready else 'Unhealthy' }</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with mc2:
+            st.markdown(f"""
+            <div class="metric-chip">
+                <div class="metric-chip-label">Process Uptime</div>
+                <div class="metric-chip-value">{uptime_fmt}</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with mc3:
+            st.markdown(f"""
+            <div class="metric-chip">
+                <div class="metric-chip-label">Average Latency</div>
+                <div class="metric-chip-value">{avg_lat} ms</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with mc4:
+            st.markdown(f"""
+            <div class="metric-chip">
+                <div class="metric-chip-label">P95 Latency</div>
+                <div class="metric-chip-value">{p95_lat} ms</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.markdown("<div style='margin-top: 10px;'></div>", unsafe_allow_html=True)
+
+        # Row 2: Traffic Volumes & Health
+        tc1, tc2, tc3, tc4 = st.columns(4)
+        with tc1:
+            st.markdown(f"""
+            <div class="metric-chip">
+                <div class="metric-chip-label">Total HTTP Requests</div>
+                <div class="metric-chip-value">{tot_req}</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with tc2:
+            st.markdown(f"""
+            <div class="metric-chip" style="border-left: 4px solid #10b981;">
+                <div class="metric-chip-label">Prediction Traffic</div>
+                <div class="metric-chip-value">{pred_traffic} requests</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with tc3:
+            st.markdown(f"""
+            <div class="metric-chip" style="border-left: 4px solid #10b981;">
+                <div class="metric-chip-label">Success Rate</div>
+                <div class="metric-chip-value" style="color:#047857;">{succ_rate}% <span style="font-size:0.75rem; font-weight:normal;">({succ_req})</span></div>
+            </div>
+            """, unsafe_allow_html=True)
+        with tc4:
+            fail_color = "#b91c1c" if fail_req > 0 else "#047857"
+            st.markdown(f"""
+            <div class="metric-chip" style="border-left: 4px solid { '#ef4444' if fail_req > 0 else '#10b981' };">
+                <div class="metric-chip-label">Failed Requests (4xx/5xx)</div>
+                <div class="metric-chip-value" style="color:{fail_color};">{fail_req}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.markdown("<div style='margin-top: 18px;'></div>", unsafe_allow_html=True)
+
+        # Charts Section
+        if tot_req > 0:
+            ch_col1, ch_col2 = st.columns(2, gap="medium")
+            
+            with ch_col1:
+                st.markdown("**Traffic Volume by Endpoint**")
+                endpoint_counts = metrics_summary.get("endpoint_counts", {})
+                if endpoint_counts:
+                    df_endpoints = pd.DataFrame(
+                        list(endpoint_counts.items()),
+                        columns=["Endpoint", "Request Count"]
+                    ).set_index("Endpoint")
+                    st.bar_chart(df_endpoints, use_container_width=True, height=220)
+                else:
+                    st.caption("No endpoint traffic data available.")
+
+            with ch_col2:
+                st.markdown("**HTTP Status Distribution**")
+                status_codes = metrics_summary.get("status_codes", {})
+                if status_codes:
+                    df_status = pd.DataFrame(
+                        list(status_codes.items()),
+                        columns=["Status Code", "Count"]
+                    ).set_index("Status Code")
+                    st.bar_chart(df_status, use_container_width=True, height=220)
+                else:
+                    st.caption("No status code data available.")
+
+            # Recent Latency Line Chart
+            if metrics_recent and metrics_recent.get("recent_requests"):
+                st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
+                st.markdown("**Recent Request Latency Trend (ms)**")
+                req_events = metrics_recent.get("recent_requests", [])
+                if req_events:
+                    lat_series = [r["latency_ms"] for r in reversed(req_events)]
+                    st.line_chart(lat_series, use_container_width=True, height=180)
+
+            # Recent Request Events Table
+            if metrics_recent and metrics_recent.get("recent_requests"):
+                st.markdown("<div style='margin-top: 16px;'></div>", unsafe_allow_html=True)
+                st.markdown("**Recent Monitored Request Stream**")
+                display_recent = []
+                for re in metrics_recent.get("recent_requests", [])[:20]:
+                    ts_clean = str(re.get("timestamp", "")).replace("T", " ")[:19]
+                    display_recent.append({
+                        "Timestamp (UTC)": ts_clean,
+                        "Method": re.get("method"),
+                        "Endpoint": re.get("endpoint"),
+                        "Status": re.get("status_code"),
+                        "Latency": f"{re.get('latency_ms')} ms"
+                    })
+                st.dataframe(pd.DataFrame(display_recent), use_container_width=True, height=220)
+
+            # Error Event Log (if errors exist)
+            if metrics_recent and metrics_recent.get("recent_errors"):
+                st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
+                st.markdown("⚠️ **Recent Error Events (Non-PII)**")
+                display_errors = []
+                for ee in metrics_recent.get("recent_errors", [])[:10]:
+                    ts_clean = str(ee.get("timestamp", "")).replace("T", " ")[:19]
+                    display_errors.append({
+                        "Timestamp (UTC)": ts_clean,
+                        "Method": ee.get("method"),
+                        "Endpoint": ee.get("endpoint"),
+                        "Status": ee.get("status_code"),
+                        "Message": ee.get("message")
+                    })
+                st.dataframe(pd.DataFrame(display_errors), use_container_width=True)
+
+        else:
+            st.markdown("""
+            <div class="empty-state-box">
+                <div style="font-size: 1.8rem; margin-bottom: 8px;">📊</div>
+                <div style="font-size: 1.05rem; font-weight: 600; color: #1e293b; margin-bottom: 4px;">No Telemetry Recorded Yet</div>
+                <div style="font-size: 0.88rem; max-width: 440px; margin: 0 auto;">
+                    The server has just started. Send single or batch predictions to start generating request volume, latency, and status observations.
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.caption("ℹ️ Telemetry metrics reflect the active in-memory Uvicorn process since its last restart. Persistent customer inference history is stored separately in SQLite.")

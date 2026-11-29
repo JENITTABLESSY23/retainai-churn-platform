@@ -408,3 +408,25 @@ git push -u origin main
 - [x] Phase 6: Reproducible MLOps training pipeline (`scripts/train_baseline.py`).
 - [x] Phase 7: GitHub-ready repository with `.gitignore`, `.dockerignore`, and clean code.
 - [x] Phase 8: Comprehensive documentation and cloud deployment configuration.
+
+
+---
+
+## 18. API Monitoring & Observability Architecture
+
+The platform features an integrated, lightweight in-memory request observability system designed for production telemetry without external agents:
+
+### Monitoring Endpoints
+- GET /metrics/summary: Returns JSON containing uptime, total requests, prediction requests, success/failure counts, success rate, average latency (ms), p95 latency (ms), status code breakdown, and endpoint volume counts.
+- GET /metrics/recent: Returns bounded queues (newest first) of recent request events and error events.
+
+### Metric Definitions
+- **Total Monitored Requests**: All incoming HTTP traffic excluding documentation and monitoring endpoints.
+- **Prediction Traffic**: Requests specifically routed to inference endpoints (POST /predict and POST /predict/batch). Monitoring requests (/health, /metrics/*) are segregated and do not count toward prediction volume.
+- **Latency Tracking**: Measured using high-resolution monotonic clocks (	ime.perf_counter()), calculating running averages and 95th percentile response times.
+- **Status Code Frequencies**: Categorized across 2xx, 3xx, 4xx, and 5xx responses.
+
+### Reset Behavior & Privacy
+- **In-Memory Lifespan**: Metrics and latency observations live in bounded in-memory deques (deque(maxlen=200) for latencies and maxlen=20 for errors) within the active Uvicorn process. They reset upon server restart.
+- **Persistence Distinction**: Long-term inference audits and prediction inputs/outputs persist permanently in SQLite (data/history.db), independent of in-memory telemetry.
+- **Privacy Assurance**: Telemetry logs only HTTP metadata (timestamp, method, path, status, duration). Customer identifiers, billing numbers, and uploaded files are never logged into monitoring buffers.
