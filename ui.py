@@ -20,8 +20,12 @@ st.set_page_config(
 st.markdown("""
 <style>
     /* Remove default excessive Streamlit top margin */
+    header[data-testid="stHeader"] {
+        background-color: rgba(248, 250, 252, 0.85) !important;
+        backdrop-filter: blur(8px) !important;
+    }
     .block-container {
-        padding-top: 1.2rem !important;
+        padding-top: 3.8rem !important;
         padding-bottom: 1.5rem !important;
         padding-left: 2rem !important;
         padding-right: 2rem !important;
@@ -191,7 +195,7 @@ st.markdown("""
         border-right: 1px solid #e2e8f0;
     }
     [data-testid="stSidebar"] .block-container {
-        padding-top: 1.2rem !important;
+        padding-top: 3.8rem !important;
         padding-left: 1.2rem !important;
         padding-right: 1.2rem !important;
     }
