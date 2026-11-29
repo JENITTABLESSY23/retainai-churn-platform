@@ -11,7 +11,19 @@
 
 ---
 
+## 🌐 Live Production Deployment
+
+| Service | Environment | Live URL | Status |
+| :--- | :--- | :--- | :---: |
+| **Streamlit Web Dashboard** | Render Cloud (Oregon) | [https://retainai-frontend-ja3t.onrender.com](https://retainai-frontend-ja3t.onrender.com) | **Active / Online** |
+| **FastAPI Backend Health Probe** | Render Cloud (Oregon) | [https://retainai-backend-ug3l.onrender.com/health](https://retainai-backend-ug3l.onrender.com/health) | **Active / Online** |
+| **FastAPI Interactive Docs (Swagger)** | Render Cloud (Oregon) | [https://retainai-backend-ug3l.onrender.com/docs](https://retainai-backend-ug3l.onrender.com/docs) | **Active / Online** |
+| **Source Code Repository** | GitHub | [https://github.com/JENITTABLESSY23/retainai-churn-platform](https://github.com/JENITTABLESSY23/retainai-churn-platform) | **Main Branch** |
+
+---
+
 ## Table of Contents
+- [🌐 Live Production Deployment](#-live-production-deployment)
 - [1. Executive Summary & Problem Statement](#1-executive-summary--problem-statement)
 - [2. Key Features](#2-key-features)
 - [3. System Architecture](#3-system-architecture)
@@ -405,23 +417,22 @@ docker run --rm -p 8501:8501 -e API_URL="http://host.docker.internal:8000" retai
 
 ## 11. Cloud Deployment (Render Blueprint)
 
-The repository provides an Infrastructure-as-Code blueprint in [`render.yaml`](render.yaml) for automated deployment on [Render](https://render.com).
+The repository provides an Infrastructure-as-Code blueprint in [`render.yaml`](render.yaml) for automated one-click deployment on [Render](https://render.com).
 
-### Step-by-Step Deployment:
-1. Push your repository to GitHub:
-   ```bash
-   git push -u origin main
-   ```
-2. In the [Render Dashboard](https://dashboard.render.com), click **New +** → **Blueprint**.
-3. Connect your `retainai-churn-platform` GitHub repository.
-4. Render detects `render.yaml` and deploys two services:
-   - **`retainai-backend`**: FastAPI web service (`pip install -r requirements-api.txt`).
-   - **`retainai-frontend`**: Streamlit web service (`pip install -r requirements.txt`).
-5. In the `retainai-frontend` service settings, set the environment variable:
-   ```text
-   API_URL = https://retainai-backend.onrender.com
-   ```
-6. Click **Manual Deploy** → **Deploy latest commit** to complete the connection.
+### Live Deployed Services
+- **Frontend Dashboard**: [https://retainai-frontend-ja3t.onrender.com](https://retainai-frontend-ja3t.onrender.com)
+- **Backend API**: [https://retainai-backend-ug3l.onrender.com](https://retainai-backend-ug3l.onrender.com)
+- **Health Check**: [https://retainai-backend-ug3l.onrender.com/health](https://retainai-backend-ug3l.onrender.com/health)
+- **OpenAPI Documentation**: [https://retainai-backend-ug3l.onrender.com/docs](https://retainai-backend-ug3l.onrender.com/docs)
+
+### Blueprint Deployment Workflow:
+1. Connect your GitHub repository to [Render Dashboard](https://dashboard.render.com) via **New +** → **Blueprint**.
+2. Render reads [`render.yaml`](render.yaml) and automatically provisions both services:
+   - **`retainai-backend`**: FastAPI web service running on Python (`requirements-api.txt`).
+   - **`retainai-frontend`**: Streamlit dashboard service (`requirements.txt`).
+3. **Automated Inter-Service Binding**:
+   - `render.yaml` uses `fromService` with `property: host` to automatically link `retainai-frontend` to `retainai-backend`.
+   - `ui.py` normalizes host strings to valid HTTPS endpoints dynamically, requiring zero manual configuration during deployment.
 
 ---
 
