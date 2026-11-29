@@ -1,122 +1,200 @@
-# RetainAI: End-to-End AI Project Deployment (Capstone)
+# RetainAI — End-to-End AI Customer Churn Prediction Platform
 
-A production-grade, containerized Machine Learning prediction platform bridging data science and MLOps engineering. RetainAI packages a customer churn prediction model into a high-performance RESTful API using FastAPI and exposes it through a modern SaaS analytics dashboard built with Streamlit, orchestrated with Docker and configured for cloud deployment.
+[![Python 3.11](https://img.shields.io/badge/Python-3.11-blue.svg)](https://www.python.org/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
+[![Streamlit](https://img.shields.io/badge/Streamlit-1.40+-FF4B4B.svg)](https://streamlit.io/)
+[![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)](https://www.docker.com/)
+[![Tests](https://img.shields.io/badge/Pytest-58%20Passed-brightgreen.svg)](https://docs.pytest.org/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
----
-
-## 1. Problem Statement & Case Study
-A machine learning model sitting in an experimental Jupyter Notebook provides zero business value to the real world. To drive measurable retention and customer lifetime value, models must be reliably deployed into production: accessible via secure RESTful APIs, validated against unexpected inputs, capable of sub-100ms inference, and hosted on resilient cloud infrastructure.
-
-This project implements the complete MLOps lifecycle:
-1. **Model Serialization and Packaging**: Standardized parameter storage and feature scaling without target leakage.
-2. **Backend API Engineering**: FastAPI with Pydantic v2 strict type validation, structured logging, and health readiness probing.
-3. **Frontend Analytics SaaS**: Polished Streamlit user interface featuring SaaS design principles, real-time backend connectivity checks, and actionable retention strategies.
-4. **Containerization and Cloud Deployment**: Multi-stage Docker configuration supporting dynamic port bindings, health checks, and Render blueprint infrastructure.
+> **RetainAI** is a production-ready, containerized Customer Churn Prediction & Retention Analytics platform designed to bridge machine learning model experimentation and production MLOps engineering. It couples an educational logistic regression inference core with a strictly validated FastAPI REST backend, a responsive Streamlit SaaS dashboard, SQLite prediction persistence, lightweight request observability telemetry, and multi-container Docker orchestration.
 
 ---
 
-## 2. System Architecture
+## Table of Contents
+- [1. Executive Summary & Problem Statement](#1-executive-summary--problem-statement)
+- [2. Key Features](#2-key-features)
+- [3. System Architecture](#3-system-architecture)
+- [4. Technology Stack](#4-technology-stack)
+- [5. Repository Structure](#5-repository-structure)
+- [6. Installation & Local Setup](#6-installation--local-setup)
+- [7. Running the Application](#7-running-the-application)
+- [8. API Reference & Specifications](#8-api-reference--specifications)
+- [9. Testing & Quality Assurance](#9-testing--quality-assurance)
+- [10. Docker Containerization](#10-docker-containerization)
+- [11. Cloud Deployment (Render Blueprint)](#11-cloud-deployment-render-blueprint)
+- [12. Storage Persistence & Cloud Architecture](#12-storage-persistence--cloud-architecture)
+- [13. Model Provenance & Educational Disclaimer](#13-model-provenance--educational-disclaimer)
+- [14. Demonstration & Evaluation Checklists](#14-demonstration--evaluation-checklists)
+
+---
+
+## 1. Executive Summary & Problem Statement
+
+Customer churn is one of the most critical metrics for subscription and SaaS businesses. A machine learning model left isolated in a Jupyter notebook provides zero operational business value. To deliver impact, models must be:
+- **Exposed via Secure RESTful APIs**: Ensuring low-latency (<50ms) inference and integration with downstream business workflows.
+- **Strictly Validated**: Shielding against unexpected inputs, malformed types, negative numbers, NaNs, and infinite floats.
+- **Auditable & Observable**: Capturing request latency, HTTP status distributions, error logs, and persistent prediction history.
+- **Containerized & Deployable**: Packaging code, runtime, and model parameters into deterministic Docker containers ready for any cloud provider.
+
+RetainAI delivers this end-to-end MLOps lifecycle in a clean, reproducible, and verifiable architecture.
+
+---
+
+## 2. Key Features
+
+### 👤 1. Real-Time Single Customer Prediction
+- Real-time churn probability evaluation based on customer **Tenure (Months)** and **Monthly Charges ($ USD)**.
+- Optional customer identifier (`customer_id`) tagging for customer account tracking.
+- Interactive presets (**⚡ New User** vs **🛡️ Loyal User**) for immediate testing.
+- Visual risk tier badging (**High Risk / Likely to Churn** vs **Low Risk / Unlikely to Churn**).
+- Context-aware automated retention recommendations tailored to predicted risk tiers.
+
+### 📁 2. Batch Customer Churn Prediction
+- CSV upload supporting multi-customer cohort analysis.
+- Client-side validation enforcing required columns (`tenure_months`, `monthly_charges_usd`), schema bounds, non-null values, and rejection of booleans/NaNs.
+- High-throughput bulk inference via dedicated `POST /predict/batch` endpoint.
+- Interactive progress feedback, cohort risk distribution cards, and full tabular prediction results.
+- One-click CSV export of enriched predictions with risk tiers, probabilities, and model versions.
+
+### 📜 3. Persistent SQLite Prediction History
+- Embedded relational persistence via SQLite (`data/history.db`).
+- Comprehensive schema indexing on `customer_id` and `timestamp_utc` for sub-millisecond retrieval.
+- Multi-field filtering: instant customer ID text search and prediction type / risk level filters.
+- Direct CSV export of historical audit logs for business intelligence and compliance.
+- Safe table reset guarded by a UI confirmation popover to prevent accidental data deletion.
+
+### 📊 4. API Monitoring & Observability Dashboard
+- Lightweight ASGI telemetry middleware tracking live HTTP traffic without external monitoring agents.
+- Real-time KPIs: Uptime, Total Requests, Prediction Volume, Success Rate, Average Latency, and p95 Latency.
+- HTTP status code breakdown (2xx, 4xx, 5xx) and endpoint traffic distribution.
+- Bounded ring buffers storing recent request events and recent error summaries without leaking sensitive customer inputs.
+- Clean isolation: health checks and monitoring polling are excluded from prediction traffic volume metrics.
+
+---
+
+## 3. System Architecture
 
 ```mermaid
-flowchart LR
-    subgraph Client ["Client Layer"]
-        User["End User / Browser"]
-        Postman["API Tester / Postman"]
+flowchart TB
+    subgraph Clients ["Client Layer"]
+        Browser["Streamlit SaaS Web App (:8501)"]
+        CurlClient["cURL / Postman / Automated Clients"]
     end
 
-    subgraph Frontend ["Frontend Service (Port 8501)"]
-        UI["Streamlit SaaS Dashboard (ui.py)"]
-        UI_Health["Health Prober"]
+    subgraph FrontendApp ["Streamlit Frontend Service"]
+        TabSingle["👤 Single Prediction Form"]
+        TabBatch["📁 Batch CSV Upload & Validator"]
+        TabHistory["📜 History Explorer & Filter"]
+        TabMetrics["📊 Telemetry Dashboard"]
     end
 
-    subgraph Backend ["Backend API Service (Port 8000)"]
-        FastAPI["FastAPI Application (api.py)"]
-        Pydantic["Pydantic v2 Validator"]
+    subgraph BackendAPI ["FastAPI REST Service (:8000)"]
+        Middleware["Telemetry Middleware (monitoring.py)"]
+        PydanticVal["Pydantic v2 Strict Validators"]
+        Routes["API Endpoints (/predict, /predict/batch, /history, /metrics/*)"]
         Engine["Inference Engine (engine.py)"]
-        Artifacts[("Model Artifacts (model.json)")]
+        ModelArtifact[("model.json (Weights & Scaling)")]
+        SQLiteDB[("SQLite Database (data/history.db)")]
+        MetricBuffers[("In-Memory Telemetry Ring Buffers")]
     end
 
-    User -->|"Interacts with UI"| UI
-    UI -->|"HTTP POST /predict"| FastAPI
-    UI_Health -.->|"HTTP GET /health"| FastAPI
-    Postman -->|"HTTP Requests"| FastAPI
-    FastAPI -->|"Schema Check"| Pydantic
-    Pydantic -->|"Validated Features"| Engine
-    Engine -->|"Inference and Scaling"| Artifacts
-    Engine -->|"Structured JSON"| FastAPI
-    FastAPI -->|"Prediction Response"| UI
+    Browser --> TabSingle & TabBatch & TabHistory & TabMetrics
+    TabSingle -->|"POST /predict"| Middleware
+    TabBatch -->|"POST /predict/batch"| Middleware
+    TabHistory -->|"GET/DELETE /history"| Middleware
+    TabMetrics -->|"GET /metrics/summary & recent"| Middleware
+    CurlClient -->|"HTTP Requests"| Middleware
+
+    Middleware --> Routes
+    Routes --> PydanticVal
+    PydanticVal --> Engine
+    Engine --> ModelArtifact
+    Routes -->|"Audit Log"| SQLiteDB
+    Middleware -->|"Latency & Codes"| MetricBuffers
+    Routes -->|"JSON Response"| FrontendApp
 ```
 
 ---
 
-## 3. Technology Stack
+## 4. Technology Stack
 
-- **Core Language**: Python 3.11+
-- **RESTful API**: FastAPI 0.115+, Starlette
-- **Data Validation and Schemas**: Pydantic v2 (strict validation, forbidden extra attributes)
-- **ASGI Server**: Uvicorn
-- **Frontend Dashboard**: Streamlit 1.40+
-- **Automated Testing**: Pytest 8+, FastAPI TestClient, HTTPX
-- **Containerization**: Docker, Docker Compose
-- **Cloud Hosting Platform**: Render / Railway / Google Cloud Run / AWS EC2
+| Layer | Component | Technologies |
+| :--- | :--- | :--- |
+| **Language** | Core Runtime | Python 3.11+ |
+| **Backend API** | REST Framework | FastAPI 0.115+, Starlette, Uvicorn |
+| **Validation** | Data Integrity | Pydantic v2 (Strict typing, extra-fields forbidden) |
+| **Frontend UI** | Web Dashboard | Streamlit 1.40+, Pandas |
+| **Persistence** | Relational DB | SQLite 3 (WAL-compatible, parameterized queries) |
+| **Observability** | Telemetry | In-memory sliding deques, monotonic performance counters |
+| **Containerization**| Infrastructure | Docker (multi-stage, non-root user), Docker Compose |
+| **Quality** | Testing Suite | Pytest 8+, FastAPI TestClient, HTTPX |
+| **Cloud Hosting** | Deployment | Render Blueprint (`render.yaml`), Railway, Cloud Run |
 
 ---
 
-## 4. Project Directory Structure
+## 5. Repository Structure
 
 ```text
-end-to-end-ai-project-deployment-student/
-├── .dockerignore                 # Excludes caches, venvs, and local files from Docker builds
-├── .env.example                  # Environment variable reference template
+retainai-churn-platform/
+├── .dockerignore                 # Excludes local caches, venvs, and temp files from Docker
+├── .env.example                  # Environment variable template
 ├── .gitignore                    # Git exclusions
-├── api.py                        # FastAPI application with routes, validation, and error handlers
-├── baseline.py                   # Offline verification script for inference and boundaries
-├── DATA_DICTIONARY.md            # Feature and dataset documentation
-├── Dockerfile                    # Production Docker container for FastAPI backend
-├── Dockerfile.frontend           # Container for Streamlit frontend dashboard
-├── docker-compose.yml            # Multi-service local deployment orchestration
-├── engine.py                     # ML inference engine and artifact loader
-├── model.json                    # Serialized model parameters and scaling statistics
-├── pytest.ini                    # Pytest configuration and discovery paths
-├── README.md                     # Comprehensive technical documentation
-├── render.yaml                   # Infrastructure-as-Code blueprint for Render deployment
-├── requirements.txt              # Complete dependency manifest
-├── requirements-api.txt          # Lean dependencies for API container
-├── ui.py                         # Modern SaaS Streamlit analytics dashboard
+├── api.py                        # FastAPI application, routes, middleware, and exception handlers
+├── baseline.py                   # Standalone offline mathematical verification script
+├── database.py                   # SQLite persistence layer with transactions and indexed queries
+├── DATA_DICTIONARY.md            # Feature descriptions, acceptable bounds, and schemas
+├── docker-compose.yml            # Multi-service local container orchestration
+├── Dockerfile                    # Production backend container (FastAPI + non-root user)
+├── Dockerfile.frontend           # Production frontend container (Streamlit)
+├── engine.py                     # Deterministic inference engine, z-score scaler, sigmoid core
+├── model.json                    # Serialized model parameters, coefficients, and scaling stats
+├── monitoring.py                 # Telemetry collector, request counters, p95 latency tracker
+├── pytest.ini                    # Pytest configuration and discovery rules
+├── README.md                     # Project documentation, guides, and specifications
+├── render.yaml                   # Infrastructure-as-Code blueprint for Render cloud deployment
+├── requirements.txt              # Unified dependencies for local execution and frontend
+├── requirements-api.txt          # Minimal dependency manifest for lightweight API image
+├── ui.py                         # Streamlit 4-tab modern SaaS analytics dashboard
 ├── data/
-│   ├── example_requests.csv      # Sample request pairs for quick verification
-│   └── customer_churn_sample.csv # 500-sample benchmark dataset for pipeline validation
+│   ├── example_requests.csv      # Sample request pairs for batch prediction testing
+│   ├── customer_churn_sample.csv # 500-sample benchmark dataset
+│   └── history.db                # Auto-initialized SQLite database (persistent audit trail)
 ├── scripts/
 │   ├── train_baseline.py         # Reproducible MLOps training & evaluation pipeline
 │   ├── trained_model.json        # Output artifact from reproducible training pipeline
-│   └── write_readme.py           # Documentation generator
+│   └── write_readme.py           # Documentation helper
 └── tests/
-    ├── conftest.py               # Test configuration and pythonpath setup
+    ├── conftest.py               # Test configuration and pythonpath fixture setup
     ├── test_api.py               # 21 FastAPI integration, schema, and error handling tests
-    └── test_engine.py            # 8 Unit tests for mathematical inference and type safety
+    ├── test_batch.py             # 14 Batch prediction, CSV validator, and consistency tests
+    ├── test_engine.py            # 8 Unit tests for inference math and type boundaries
+    ├── test_history.py           # 8 SQLite database integration and query filter tests
+    └── test_monitoring.py        # 7 Telemetry middleware, latency, and isolation tests
 ```
 
 ---
 
-## 5. Prerequisites & Local Environment Setup
+## 6. Installation & Local Setup
 
 ### Prerequisites
-- Python 3.10 or higher (Python 3.11 recommended)
+- Python 3.10+ (Python 3.11 recommended)
 - Git
-- Docker and Docker Compose (optional for containerized execution)
+- Docker & Docker Compose (optional for containerized execution)
 
-### 1. Open Workspace
+### 1. Clone Repository
 ```bash
-cd c:\Users\Dell\Desktop\end-to-end-ai-project-deployment-student
+git clone https://github.com/JENITTABLESSY23/retainai-churn-platform.git
+cd retainai-churn-platform
 ```
 
-### 2. Create and Activate Virtual Environment
+### 2. Configure Virtual Environment
 ```bash
 # Windows (PowerShell)
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 
-# Linux / macOS
+# macOS / Linux
 python3 -m venv .venv
 source .venv/bin/activate
 ```
@@ -129,48 +207,32 @@ pip install -r requirements.txt
 
 ---
 
-## 6. How to Run the Application Locally
+## 7. Running the Application
 
-The application runs as two decoupled services: the FastAPI backend on port `8000` and the Streamlit frontend on port `8501`.
+RetainAI consists of two decoupled services that communicate over HTTP REST:
 
-### Step 1: Start the FastAPI Backend
-In your first terminal:
+### Terminal 1: Start FastAPI Backend
 ```bash
 python -m uvicorn api:app --host 0.0.0.0 --port 8000 --reload
 ```
+- API Base: `http://localhost:8000`
 - Interactive Swagger UI: `http://localhost:8000/docs`
 - Service Health Probe: `http://localhost:8000/health`
-- Alternative Documentation: `http://localhost:8000/redoc`
+- ReDoc Documentation: `http://localhost:8000/redoc`
 
-### Step 2: Start the Streamlit Frontend
-In a second terminal:
+### Terminal 2: Start Streamlit Dashboard
 ```bash
 python -m streamlit run ui.py --server.port 8501
 ```
-The browser will automatically open `http://localhost:8501`.
+- Web Application: `http://localhost:8501`
 
 ---
 
-## 7. Environment Variables
-
-| Variable | Scope | Default Value | Description |
-| :--- | :--- | :--- | :--- |
-| `PORT` | Backend / Docker | `8000` | Port for Uvicorn ASGI server to bind to |
-| `API_URL` | Frontend | `http://localhost:8000` | Full base URL of the FastAPI backend service |
-
-To set custom environment variables locally, copy `.env.example` to `.env` or pass them via shell:
-```bash
-# Example PowerShell
-$env:API_URL="http://127.0.0.1:8000"; python -m streamlit run ui.py
-```
-
----
-
-## 8. API Specification & Endpoints
+## 8. API Reference & Specifications
 
 ### 1. Health Probe
-- **Endpoint**: `GET /health`
-- **Description**: Verifies service liveness and confirms model artifacts are loaded in memory. Returns HTTP 503 if model is uninitialized.
+- **Method & Route**: `GET /health`
+- **Description**: Returns operational readiness, loaded model version, and educational notice flag. Returns HTTP 503 if the model artifact failed to load.
 - **Response (HTTP 200)**:
 ```json
 {
@@ -181,252 +243,223 @@ $env:API_URL="http://127.0.0.1:8000"; python -m streamlit run ui.py
 }
 ```
 
-### 2. Prediction Endpoint
-- **Endpoint**: `POST /predict`
-- **Description**: Validates customer features, computes standardized z-score, evaluates logistic sigmoid function, and returns churn risk classification.
+### 2. Single Customer Prediction
+- **Method & Route**: `POST /predict`
+- **Description**: Ingests customer tenure and monthly charges, standardizes features, evaluates logistic regression probability, persists record to SQLite history, and returns risk assessment.
 - **Request Body**:
 ```json
 {
-  "tenure_months": 12,
-  "monthly_charges_usd": 70.0
+  "customer_id": "CUST-1042",
+  "tenure_months": 3,
+  "monthly_charges_usd": 120.0
 }
 ```
 - **Response (HTTP 200)**:
 ```json
 {
-  "churn_probability": 0.2641,
-  "prediction": 0,
-  "predicted_class": "Unlikely to Churn",
+  "customer_id": "CUST-1042",
+  "churn_probability": 0.5186,
+  "prediction": 1,
+  "predicted_class": "Likely to Churn",
+  "risk_level": "High Risk",
   "model_version": "toy-churn-1"
 }
 ```
 
-### 3. Interactive Documentation
-- **Endpoint**: `GET /docs`
-- Built-in Swagger OpenAPI testing interface.
+### 3. Batch Customer Prediction
+- **Method & Route**: `POST /predict/batch`
+- **Description**: Accepts an array of 1 to 500 customer records for bulk inference. Persists all valid predictions to history within a single transaction.
+- **Request Body**:
+```json
+[
+  {"customer_id": "CUST-001", "tenure_months": 3, "monthly_charges_usd": 120.0},
+  {"customer_id": "CUST-002", "tenure_months": 48, "monthly_charges_usd": 45.0}
+]
+```
+- **Response (HTTP 200)**:
+```json
+{
+  "total_records": 2,
+  "predictions": [
+    {
+      "customer_id": "CUST-001",
+      "tenure_months": 3,
+      "monthly_charges_usd": 120.0,
+      "churn_probability": 0.5186,
+      "prediction": 1,
+      "predicted_class": "Likely to Churn",
+      "risk_level": "High Risk",
+      "model_version": "toy-churn-1"
+    },
+    {
+      "customer_id": "CUST-002",
+      "tenure_months": 48,
+      "monthly_charges_usd": 45.0,
+      "churn_probability": 0.1703,
+      "prediction": 0,
+      "predicted_class": "Unlikely to Churn",
+      "risk_level": "Low Risk",
+      "model_version": "toy-churn-1"
+    }
+  ],
+  "model_version": "toy-churn-1"
+}
+```
+
+### 4. Prediction History
+- **Method & Route**: `GET /history`
+- **Query Parameters**:
+  - `limit` (int, default: 50, max: 500)
+  - `customer_id` (string, optional filter)
+  - `prediction_type` (string: `single` | `batch`, optional)
+  - `risk_level` (string: `High Risk` | `Low Risk`, optional)
+- **Response (HTTP 200)**: Array of historical prediction objects ordered newest first.
+
+- **Method & Route**: `DELETE /history`
+- **Query Parameter**: `confirm=true` (guarded against accidental deletion).
+- **Response (HTTP 200)**: `{"status": "cleared", "deleted_count": 42}`
+
+### 5. Telemetry & Metrics
+- **Method & Route**: `GET /metrics/summary`
+- **Response (HTTP 200)**:
+```json
+{
+  "service": "retainai-api",
+  "uptime_seconds": 1245.8,
+  "model_ready": true,
+  "model_version": "toy-churn-1",
+  "total_requests": 158,
+  "prediction_requests": 142,
+  "successful_requests": 154,
+  "failed_requests": 4,
+  "success_rate_percent": 97.47,
+  "avg_latency_ms": 14.2,
+  "p95_latency_ms": 38.6,
+  "status_codes": {"200": 154, "422": 4},
+  "endpoints": {"/predict": 110, "/predict/batch": 32, "/history": 12}
+}
+```
+
+- **Method & Route**: `GET /metrics/recent`
+- **Response (HTTP 200)**: Recent 20 HTTP request events and recent error logs.
 
 ---
 
-## 9. cURL Verification Examples
+## 9. Testing & Quality Assurance
 
-### Valid Request
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d "{\"tenure_months\": 12, \"monthly_charges_usd\": 70.0}"
-```
+The codebase includes **58 comprehensive automated tests** across 5 test suites covering input schemas, boundaries, mathematical logic, persistence, and telemetry.
 
-### Invalid Request: Out-of-Range Tenure (HTTP 422)
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d "{\"tenure_months\": 200, \"monthly_charges_usd\": 70.0}"
-```
-
-### Invalid Request: Boolean Type Coercion Blocked (HTTP 422)
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d "{\"tenure_months\": true, \"monthly_charges_usd\": 70.0}"
-```
-
-### Invalid Request: Extra Forbidden Field (HTTP 422)
-```bash
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d "{\"tenure_months\": 12, \"monthly_charges_usd\": 70.0, \"discount\": 10}"
-```
-
----
-
-## 10. Automated Testing & Verification
-
-The test suite covers unit math checks, boundary scenarios, strict type rejections, schema violations, and service degradation.
-
-### Run All Pytest Tests
+### Run Test Suite
 ```bash
 python -m pytest -v
 ```
-**Results Summary**: `29 passed in 0.75s`
-- `tests/test_api.py`: 21 tests covering all REST routes, schemas, and error codes.
-- `tests/test_engine.py`: 8 unit tests covering inference, non-finite values, and boundary enforcement.
 
-### Run Offline Baseline Check
+### Test Coverage Breakdown
+| Test Suite | Path | Count | Validated Scenarios |
+| :--- | :--- | :---: | :--- |
+| **API Endpoints** | `tests/test_api.py` | 21 | Health probes, schema limits, booleans, strings, NaNs, Inf, extra fields |
+| **Batch Prediction** | `tests/test_batch.py` | 14 | Bulk payload parsing, consistency with single route, CSV validator errors |
+| **Inference Engine** | `tests/test_engine.py` | 8 | Mathematical z-score calculation, sigmoid evaluation, type assertions |
+| **SQLite History** | `tests/test_history.py` | 8 | Transaction safety, indexing, search filters, deletion safeguards |
+| **Telemetry** | `tests/test_monitoring.py` | 7 | Latency calculations, p95 buffer, prediction traffic isolation |
+| **Total** | | **58** | **All 58 Passed** |
+
+### Run Standalone Baseline Check
 ```bash
 python baseline.py
 ```
-**Output**: `Offline inference and invalid-input checks passed; no server started`
-
-### Run Reproducible Training Pipeline
-```bash
-python scripts/train_baseline.py
-```
-**Output**: Trains model on 500 samples, performs 80/20 train/test split, standardizes without leakage, and outputs accuracy/precision/recall/F1 metrics to `scripts/trained_model.json`.
+*Output: `Offline inference and invalid-input checks passed; no server started`*
 
 ---
 
-## 11. Docker Containerization
+## 10. Docker Containerization
 
-### 1. Build and Run Backend Standalone Image
-```bash
-# Build backend image
-docker build -t retainai-api .
+Both services are fully containerized for reproducible execution across platforms.
 
-# Run backend container
-docker run --rm -p 8000:8000 -e PORT=8000 retainai-api
-```
-Test health check:
-```bash
-curl http://localhost:8000/health
-```
-
-### 2. Multi-Container Orchestration (Docker Compose)
-To start both the FastAPI backend and Streamlit frontend simultaneously with internal container networking:
+### 1. Multi-Container Execution (Docker Compose)
+To launch both services simultaneously with isolated internal container networking and a persistent SQLite volume:
 ```bash
 docker compose up --build
 ```
-- Access API at `http://localhost:8000`
-- Access Frontend at `http://localhost:8501`
+- FastAPI API: `http://localhost:8000`
+- Streamlit UI: `http://localhost:8501`
 
-To stop containers:
+To stop services:
 ```bash
 docker compose down
 ```
 
----
-
-## 12. Cloud Deployment Guide (Render)
-
-This repository includes a ready-to-use `render.yaml` blueprint for one-click deployment on Render.
-
-### Method A: Automated Deployment via render.yaml (Recommended)
-1. Push this repository to your GitHub account (see Section 13).
-2. Log into Render Dashboard (https://dashboard.render.com).
-3. Click **New +** -> **Blueprint**.
-4. Select your connected GitHub repository.
-5. Render reads `render.yaml` and provisions two services:
-   - `retainai-backend`: Web service running FastAPI on Python.
-   - `retainai-frontend`: Web service running Streamlit.
-6. Once the backend deploys, copy its public URL (e.g., `https://retainai-backend.onrender.com`).
-7. In the `retainai-frontend` service settings under **Environment**, set `API_URL` to your backend URL:
-   ```text
-   API_URL = https://retainai-backend.onrender.com
-   ```
-8. Save changes to trigger frontend rebuild. Your public app is live!
-
-### Method B: Manual Web Service Setup on Render
-#### Backend Service
-- **Name**: `retainai-backend`
-- **Environment**: Python
-- **Build Command**: `pip install -r requirements-api.txt`
-- **Start Command**: `uvicorn api:app --host 0.0.0.0 --port $PORT`
-- **Health Check Path**: `/health`
-
-#### Frontend Service
-- **Name**: `retainai-frontend`
-- **Environment**: Python
-- **Build Command**: `pip install -r requirements.txt`
-- **Start Command**: `streamlit run ui.py --server.port $PORT --server.address 0.0.0.0 --server.headless true`
-- **Environment Variables**:
-  - `API_URL`: `https://<YOUR_BACKEND_NAME>.onrender.com`
-
----
-
-## 13. GitHub Publication Instructions
-
+### 2. Standalone Backend Container
 ```bash
-# 1. Initialize git (if not already done)
-git init
+docker build -t retainai-backend -f Dockerfile .
+docker run --rm -p 8000:8000 -e PORT=8000 retainai-backend
+```
 
-# 2. Stage all project files
-git add .
-
-# 3. Commit changes
-git commit -m "Complete End-to-End AI Project Deployment Capstone"
-
-# 4. Set main branch
-git branch -M main
-
-# 5. Link to your GitHub repository
-git remote add origin https://github.com/<YOUR_GITHUB_USERNAME>/end-to-end-ai-project-deployment.git
-
-# 6. Push code to GitHub
-git push -u origin main
+### 3. Standalone Frontend Container
+```bash
+docker build -t retainai-frontend -f Dockerfile.frontend .
+docker run --rm -p 8501:8501 -e API_URL="http://host.docker.internal:8000" retainai-frontend
 ```
 
 ---
 
-## 14. Model Provenance & Educational Baseline Notice
+## 11. Cloud Deployment (Render Blueprint)
 
-- **Starter Model (`model.json`)**: Contains explicitly hand-authored logistic regression coefficients with preset standardization means (`[24, 60]`) and scales (`[24, 40]`). This model is an educational demonstration baseline designed to showcase end-to-end MLOps architectural patterns without requiring gigabytes of proprietary training data.
-- **Reproducible Pipeline (`scripts/train_baseline.py`)**: Demonstrates proper scikit-learn/MLOps principles including independent train/test splitting (80/20), variance-based standardizer fitting solely on training partitions to prevent data leakage, and held-out test evaluation.
-- **Accuracy Disclaimer**: Neither probability outputs nor classifications from the starter baseline should be used for real-world commercial retention or credit decisions.
+The repository provides an Infrastructure-as-Code blueprint in [`render.yaml`](render.yaml) for automated deployment on [Render](https://render.com).
 
----
-
-## 15. Troubleshooting & FAQ
-
-- **Error: `Connection Refused` on Frontend**:
-  - Ensure the backend is running (`python -m uvicorn api:app --port 8000`).
-  - Verify that `API_URL` points to `http://localhost:8000` or the active backend host.
-- **Error: `HTTP 422 Unprocessable Content`**:
-  - Check request payload for invalid types, booleans, missing fields, or out-of-range numbers (tenure: 0-120, charges: 0-500).
-- **Docker Desktop Not Starting**:
-  - Ensure virtualization (VT-x / AMD-V) is enabled in BIOS and WSL2 is updated (`wsl --update`).
-- **Render Port Binding Issue**:
-  - Render dynamically assigns `$PORT`. The Dockerfile and startup scripts use `uvicorn --port ${PORT:-8000}` to ensure automatic compatibility.
-
----
-
-## 16. Demonstration Checklists
-
-### Postman Demonstration Checklist (for Demo Video)
-- [ ] Send `GET http://localhost:8000/health` -> verify HTTP 200 and status `ok`.
-- [ ] Send `POST http://localhost:8000/predict` with valid payload (`tenure_months: 12`, `monthly_charges_usd: 70.0`) -> verify HTTP 200, probability, and prediction class.
-- [ ] Send `POST http://localhost:8000/predict` with extra field -> verify HTTP 422 validation rejection.
-- [ ] Send `POST http://localhost:8000/predict` with boolean value -> verify HTTP 422 rejection.
-- [ ] Open `http://localhost:8000/docs` in browser -> execute test request via Swagger UI.
-
-### Streamlit Browser Demonstration Checklist
-- [ ] Open `http://localhost:8501`.
-- [ ] Confirm `● Backend Online` badge in sidebar.
-- [ ] Click **New Customer** preset (tenure: 2, charges: $110.00).
-- [ ] Click **Predict Churn Risk** -> observe loading spinner, High Risk alert banner, probability percentage (e.g. 74.8%), and retention recommendations.
-- [ ] Click **Loyal Customer** preset (tenure: 48, charges: $45.00).
-- [ ] Click **Predict Churn Risk** -> observe Low Risk alert banner and cross-sell loyalty recommendation.
-- [ ] Stop backend server -> click Predict -> observe friendly connection error alert (no Python stack trace).
+### Step-by-Step Deployment:
+1. Push your repository to GitHub:
+   ```bash
+   git push -u origin main
+   ```
+2. In the [Render Dashboard](https://dashboard.render.com), click **New +** → **Blueprint**.
+3. Connect your `retainai-churn-platform` GitHub repository.
+4. Render detects `render.yaml` and deploys two services:
+   - **`retainai-backend`**: FastAPI web service (`pip install -r requirements-api.txt`).
+   - **`retainai-frontend`**: Streamlit web service (`pip install -r requirements.txt`).
+5. In the `retainai-frontend` service settings, set the environment variable:
+   ```text
+   API_URL = https://retainai-backend.onrender.com
+   ```
+6. Click **Manual Deploy** → **Deploy latest commit** to complete the connection.
 
 ---
 
-## 17. Capstone Submission Checklist (Deadline: December 1, 2026)
+## 12. Storage Persistence & Cloud Architecture
 
-- [x] Phase 1: Model packaging, inference engine, and offline validation.
-- [x] Phase 2: FastAPI REST API with strict validation, `/health`, `/predict`, `/docs`.
-- [x] Phase 3: SaaS Streamlit frontend calling backend via HTTP.
-- [x] Phase 4: Production Dockerfile and docker-compose orchestration.
-- [x] Phase 5: Automated test suite (29 tests passing via pytest).
-- [x] Phase 6: Reproducible MLOps training pipeline (`scripts/train_baseline.py`).
-- [x] Phase 7: GitHub-ready repository with `.gitignore`, `.dockerignore`, and clean code.
-- [x] Phase 8: Comprehensive documentation and cloud deployment configuration.
-
+- **Local & Docker Execution**: History persists in SQLite at `data/history.db`. In Docker Compose, the database is mounted to a named Docker volume (`sqlite_data`), preserving records across container restarts.
+- **Cloud Containers (Render / Railway Free Tiers)**: Default container disks are **ephemeral** and reset on sleep or redeployment.
+- **Production Architecture**: For production deployments requiring durable multi-instance history, attach a Render Persistent Disk at `/app/data` or configure an external PostgreSQL database.
 
 ---
 
-## 18. API Monitoring & Observability Architecture
+## 13. Model Provenance & Educational Disclaimer
 
-The platform features an integrated, lightweight in-memory request observability system designed for production telemetry without external agents:
+> [!WARNING]
+> **Educational Baseline Notice**:
+> The model artifact (`model.json`, version `toy-churn-1`) uses standardized linear coefficients for demonstration, MLOps teaching, and software delivery verification. It has **not** been validated against real customer financial cohorts and must **not** be used for commercial credit, cancellation, or pricing decisions.
+>
+> A reproducible scikit-learn training script demonstrating 80/20 train/test splitting, leakage-free variance scaling, and evaluation metrics is provided in `scripts/train_baseline.py`.
 
-### Monitoring Endpoints
-- GET /metrics/summary: Returns JSON containing uptime, total requests, prediction requests, success/failure counts, success rate, average latency (ms), p95 latency (ms), status code breakdown, and endpoint volume counts.
-- GET /metrics/recent: Returns bounded queues (newest first) of recent request events and error events.
+---
 
-### Metric Definitions
-- **Total Monitored Requests**: All incoming HTTP traffic excluding documentation and monitoring endpoints.
-- **Prediction Traffic**: Requests specifically routed to inference endpoints (POST /predict and POST /predict/batch). Monitoring requests (/health, /metrics/*) are segregated and do not count toward prediction volume.
-- **Latency Tracking**: Measured using high-resolution monotonic clocks (	ime.perf_counter()), calculating running averages and 95th percentile response times.
-- **Status Code Frequencies**: Categorized across 2xx, 3xx, 4xx, and 5xx responses.
+## 14. Demonstration & Evaluation Checklists
 
-### Reset Behavior & Privacy
-- **In-Memory Lifespan**: Metrics and latency observations live in bounded in-memory deques (deque(maxlen=200) for latencies and maxlen=20 for errors) within the active Uvicorn process. They reset upon server restart.
-- **Persistence Distinction**: Long-term inference audits and prediction inputs/outputs persist permanently in SQLite (data/history.db), independent of in-memory telemetry.
-- **Privacy Assurance**: Telemetry logs only HTTP metadata (timestamp, method, path, status, duration). Customer identifiers, billing numbers, and uploaded files are never logged into monitoring buffers.
+### Postman / cURL Verification
+- [ ] `GET http://localhost:8000/health` → Verify HTTP 200 and `"model_ready": true`.
+- [ ] `POST http://localhost:8000/predict` with `{"tenure_months": 3, "monthly_charges_usd": 120.0}` → Verify `"risk_level": "High Risk"`.
+- [ ] `POST http://localhost:8000/predict` with `{"tenure_months": 48, "monthly_charges_usd": 45.0}` → Verify `"risk_level": "Low Risk"`.
+- [ ] `POST http://localhost:8000/predict` with `{"tenure_months": true}` → Verify HTTP 422 boolean rejection.
+- [ ] `GET http://localhost:8000/metrics/summary` → Verify real-time metrics telemetry.
+
+### Streamlit Browser Demonstration (`http://localhost:8501`)
+- [ ] Verify `● Backend Online` badge in sidebar.
+- [ ] Test **👤 Single Customer Prediction** with presets and inspect risk card.
+- [ ] Test **📁 Batch Churn Prediction** by uploading `data/example_requests.csv` and downloading results.
+- [ ] Test **📜 Prediction History** to search, filter by risk tier, and view saved records.
+- [ ] Test **📊 API Monitoring** to observe live latency gauges and HTTP status codes.
+
+---
+
+## License
+Distributed under the MIT License. See `LICENSE` for more information.
