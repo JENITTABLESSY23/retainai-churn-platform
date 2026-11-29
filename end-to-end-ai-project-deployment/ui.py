@@ -222,6 +222,30 @@ st.markdown("""
         text-align: center;
         color: #64748b;
     }
+
+    /* Ensure high contrast for all widget labels */
+    label[data-testid="stWidgetLabel"] p,
+    .stWidgetLabel p {
+        color: #0f172a !important;
+        font-weight: 600 !important;
+        font-size: 0.9rem !important;
+    }
+    
+    /* Ensure button text remains crisp white */
+    .stButton>button,
+    .stButton>button p,
+    .stButton>button span {
+        color: #ffffff !important;
+        background-color: #0e5f38 !important;
+    }
+    
+    /* Ensure sidebar headings and text have strong contrast */
+    [data-testid="stSidebar"] h3,
+    [data-testid="stSidebar"] strong,
+    [data-testid="stSidebar"] p {
+        color: #0f172a !important;
+    }
+
 </style>
 """, unsafe_allow_html=True)
 
