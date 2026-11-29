@@ -1,10 +1,12 @@
-.venv
+.venv/
 venv/
 __pycache__/
 *.pyc
-.git
+.git/
 .gitignore
 .pytest_cache/
 tests/
 .env*
+scripts/
 *.md
+data/history.db

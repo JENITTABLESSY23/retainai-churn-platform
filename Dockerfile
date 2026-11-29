@@ -3,8 +3,10 @@
 # ==========================================
 FROM python:3.11-slim
 
-# Set environment variables for Python in containers
-ENV PYTHONDONTWRITEBYTECODE=1     PYTHONUNBUFFERED=1     PORT=8000
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PORT=8000 \
+    DB_PATH=/app/data/history.db
 
 WORKDIR /app
 
@@ -12,18 +14,19 @@ WORKDIR /app
 COPY requirements-api.txt .
 RUN pip install --no-cache-dir -r requirements-api.txt
 
-# Copy required application and model files
-COPY api.py engine.py model.json ./
+# Copy required application modules and model artifacts
+COPY api.py engine.py database.py monitoring.py model.json ./
 
-# Create a non-root system user for security
-RUN useradd --create-home --shell /bin/bash appuser &&     chown -R appuser:appuser /app
+# Create data directory and non-root system user for security
+RUN mkdir -p /app/data && \
+    useradd --create-home --shell /bin/bash appuser && \
+    chown -R appuser:appuser /app
 USER appuser
 
-# Document exposed container port
 EXPOSE 8000
 
-# Health check to ensure API is ready
-HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3     CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:' + str(__import__('os').environ.get('PORT', 8000)) + '/health')" || exit 1
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+    CMD python -c "import urllib.request, os; urllib.request.urlopen('http://localhost:' + str(os.environ.get('PORT', 8000)) + '/health')" || exit 1
 
-# Start Uvicorn dynamically binding to PORT (supports cloud platforms like Render / Railway / Cloud Run)
-CMD ["sh", "-c", "uvicorn api:app --host 0.0.0.0 --port "]
+# Start Uvicorn dynamically binding to ${PORT:-8000}
+CMD ["sh", "-c", "uvicorn api:app --host 0.0.0.0 --port ${PORT:-8000}"]
