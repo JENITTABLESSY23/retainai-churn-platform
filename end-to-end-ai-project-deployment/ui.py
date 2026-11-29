@@ -269,7 +269,11 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 # Default API URL resolution
-DEFAULT_API_URL = os.environ.get("API_URL", "http://localhost:8000").rstrip("/")
+_raw_api_url = os.environ.get("API_URL", "http://localhost:8000").strip().rstrip("/")
+if _raw_api_url and not _raw_api_url.startswith(("http://", "https://")):
+    DEFAULT_API_URL = f"https://{_raw_api_url}"
+else:
+    DEFAULT_API_URL = _raw_api_url or "http://localhost:8000"
 
 # Session state setup
 if "tenure" not in st.session_state:
@@ -400,7 +404,9 @@ with st.sidebar:
         "FastAPI Backend URL",
         value=DEFAULT_API_URL,
         help="Inference API target endpoint."
-    ).rstrip("/")
+    ).strip().rstrip("/")
+    if api_url and not api_url.startswith(("http://", "https://")):
+        api_url = f"https://{api_url}"
 
     is_healthy, health_info, latency = check_api_health(api_url)
 
