@@ -3,13 +3,15 @@ RetainAI - Customer Churn Prediction Platform (Streamlit Frontend)
 Modern SaaS Dashboard featuring:
 - Single Customer Real-Time Prediction
 - Batch Customer CSV Upload, Validation, Prediction & Export
+- Persistent Prediction History with Search, Filter, Export & Safe Clear
 - Deep green accents, responsive layout, and live health monitoring.
 """
+from datetime import date, datetime
 import io
 import math
 import os
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 import requests
 import streamlit as st
@@ -275,6 +277,8 @@ if "monthly_charges" not in st.session_state:
     st.session_state.monthly_charges = 70.0
 if "batch_results" not in st.session_state:
     st.session_state.batch_results = None
+if "history_refresh_key" not in st.session_state:
+    st.session_state.history_refresh_key = 0
 
 
 def check_api_health(api_base: str):
@@ -318,7 +322,7 @@ def validate_and_parse_csv(df: pd.DataFrame) -> Tuple[bool, List[Dict[str, Any]]
     valid_records: List[Dict[str, Any]] = []
 
     for idx, row in df.iterrows():
-        row_num = idx + 1  # 1-based row indexing for user clarity
+        row_num = idx + 1
         
         # Tenure validation
         raw_tenure = row[tenure_col]
@@ -364,7 +368,6 @@ def validate_and_parse_csv(df: pd.DataFrame) -> Tuple[bool, List[Dict[str, Any]]
             errors.append(f"Row {row_num}: 'monthly_charges_usd' ({raw_charges}) is not a valid numeric value.")
             continue
 
-        # Customer ID
         cid = None
         if cid_col is not None and not pd.isna(row[cid_col]) and str(row[cid_col]).strip() != "":
             cid = str(row[cid_col]).strip()
@@ -421,7 +424,8 @@ with st.sidebar:
     - **Classifier**: Logistic Regression
     - **Single Route**: `POST /predict`
     - **Batch Route**: `POST /predict/batch`
-    - **Health Probe**: `GET /health`
+    - **History Route**: `GET /history`
+    - **Storage**: SQLite Persistent DB
     - **Engine**: FastAPI + Pydantic v2
     """)
 
@@ -441,8 +445,12 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# --- Organized Tabs: Single vs Batch Prediction ---
-tab_single, tab_batch = st.tabs(["👤 Single Customer Prediction", "📁 Batch Churn Prediction"])
+# --- Organized Tabs: Single, Batch, and History ---
+tab_single, tab_batch, tab_history = st.tabs([
+    "👤 Single Customer Prediction",
+    "📁 Batch Churn Prediction",
+    "📜 Prediction History"
+])
 
 
 # ==============================================================================
@@ -458,6 +466,13 @@ with tab_single:
         """, unsafe_allow_html=True)
 
         with st.form("churn_form"):
+            cid_val = st.text_input(
+                "Customer ID (Optional)",
+                value="",
+                placeholder="e.g. CUST-0012",
+                help="Optional identifier to associate with this prediction."
+            )
+
             tenure_val = st.number_input(
                 "Account Tenure (Months)",
                 min_value=0,
@@ -492,10 +507,13 @@ with tab_single:
                     "Please verify the FastAPI server is running via: `python -m uvicorn api:app --port 8000`"
                 )
             else:
-                payload = {
+                payload: Dict[str, Any] = {
                     "tenure_months": int(tenure_val),
                     "monthly_charges_usd": float(charges_val)
                 }
+                if cid_val.strip():
+                    payload["customer_id"] = cid_val.strip()
+
                 with st.spinner("Executing real-time inference via REST API..."):
                     try:
                         t_start = time.time()
@@ -731,13 +749,11 @@ with tab_batch:
         except Exception as file_ex:
             st.error(f"❌ Could not parse uploaded CSV file: {str(file_ex)}")
 
-    # Display Batch Results if available in session
     if st.session_state.batch_results is not None:
         b_res = st.session_state.batch_results
         st.markdown("---")
         st.markdown("### 📊 Batch Prediction Results & Summary Metrics")
         
-        # 4 Summary Metric Cards
         s1, s2, s3, s4 = st.columns(4)
         with s1:
             st.markdown(f"""
@@ -770,7 +786,6 @@ with tab_batch:
 
         st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
 
-        # Formatted Display Table
         display_cols = [
             "Customer ID",
             "Tenure (Months)",
@@ -782,7 +797,6 @@ with tab_batch:
         results_df = pd.DataFrame(b_res["rows"])
         st.dataframe(results_df[display_cols], use_container_width=True, height=280)
 
-        # Prepare Export CSV Data
         export_rows = []
         for r in b_res["rows"]:
             export_rows.append({
@@ -823,3 +837,193 @@ with tab_batch:
             </div>
         </div>
         """, unsafe_allow_html=True)
+
+
+# ==============================================================================
+# TAB 3: PREDICTION HISTORY
+# ==============================================================================
+with tab_history:
+    st.markdown("""
+    <div class="card-title">📜 Persistent Prediction History</div>
+    <div class="card-subtitle">Review, search, and export previously generated predictions stored securely in SQLite.</div>
+    """, unsafe_allow_html=True)
+
+    # Search & Filter Controls
+    with st.expander("🔍 Filter & Search Prediction Records", expanded=True):
+        f_col1, f_col2, f_col3, f_col4 = st.columns(4)
+        
+        with f_col1:
+            filter_search = st.text_input("Search Customer ID", placeholder="e.g. CUST-101", value="")
+        with f_col2:
+            filter_type = st.selectbox("Prediction Type", ["All Types", "Single", "Batch"], index=0)
+        with f_col3:
+            filter_risk = st.selectbox("Risk Category", ["All Categories", "High Risk", "Low Risk"], index=0)
+        with f_col4:
+            filter_limit = st.selectbox("Records Limit", [50, 100, 250, 500, 1000], index=1)
+
+    # Fetch history data from backend API
+    history_params: Dict[str, Any] = {"limit": filter_limit, "offset": 0}
+    if filter_search.strip():
+        history_params["customer_id"] = filter_search.strip()
+    if filter_type != "All Types":
+        history_params["prediction_type"] = filter_type.lower()
+    if filter_risk == "High Risk":
+        history_params["risk_category"] = "high"
+    elif filter_risk == "Low Risk":
+        history_params["risk_category"] = "low"
+
+    history_data = None
+    try:
+        h_resp = requests.get(f"{api_url}/history", params=history_params, timeout=4.0)
+        if h_resp.status_code == 200:
+            history_data = h_resp.json()
+        else:
+            st.error(f"❌ Failed to fetch history from API (HTTP {h_resp.status_code}): {h_resp.text}")
+    except requests.exceptions.RequestException as e:
+        st.error(f"🔌 Could not connect to API at `{api_url}` to retrieve history: {str(e)}")
+
+    if history_data:
+        total_stored = history_data.get("total_count", 0)
+        high_risk_stored = history_data.get("high_risk_count", 0)
+        low_risk_stored = history_data.get("low_risk_count", 0)
+        avg_prob = history_data.get("avg_churn_probability", 0.0)
+        avg_prob_pct = round(avg_prob * 100.0, 1)
+        records = history_data.get("records", [])
+
+        # History Summary Metrics
+        hs1, hs2, hs3, hs4 = st.columns(4)
+        with hs1:
+            st.markdown(f"""
+            <div class="metric-chip">
+                <div class="metric-chip-label">Total History Records</div>
+                <div class="metric-chip-value">{total_stored}</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with hs2:
+            st.markdown(f"""
+            <div class="metric-chip" style="border-left: 4px solid #ef4444;">
+                <div class="metric-chip-label">Historical High Risk</div>
+                <div class="metric-chip-value" style="color:#b91c1c;">{high_risk_stored}</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with hs3:
+            st.markdown(f"""
+            <div class="metric-chip" style="border-left: 4px solid #10b981;">
+                <div class="metric-chip-label">Historical Low Risk</div>
+                <div class="metric-chip-value" style="color:#047857;">{low_risk_stored}</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with hs4:
+            st.markdown(f"""
+            <div class="metric-chip">
+                <div class="metric-chip-label">Avg Historical Probability</div>
+                <div class="metric-chip-value">{avg_prob_pct}%</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
+
+        if records:
+            # Build DataFrame for display
+            h_rows = []
+            for r in records:
+                prob = float(r.get("churn_probability", 0.0))
+                prob_pct = round(prob * 100.0, 1)
+                is_churn = r.get("prediction", 0) == 1
+                risk_label = "⚠️ High Risk" if is_churn else "✅ Low Risk"
+                
+                # Format timestamp
+                raw_ts = str(r.get("timestamp_utc", ""))
+                formatted_ts = raw_ts.replace("T", " ")[:19] if "T" in raw_ts else raw_ts
+
+                h_rows.append({
+                    "Record ID": r.get("id"),
+                    "Timestamp (UTC)": formatted_ts,
+                    "Type": str(r.get("prediction_type", "single")).upper(),
+                    "Customer ID": r.get("customer_id"),
+                    "Tenure": r.get("tenure_months"),
+                    "Monthly Charges": f"${float(r.get('monthly_charges_usd', 0.0)):.2f}",
+                    "Probability": f"{prob_pct}%",
+                    "Predicted Class": r.get("predicted_class"),
+                    "Risk Category": risk_label,
+                    "_raw_prob": prob,
+                    "_raw_prob_pct": prob_pct,
+                    "_prediction": r.get("prediction"),
+                    "_model_ver": r.get("model_version")
+                })
+
+            history_df = pd.DataFrame(h_rows)
+            display_history_cols = [
+                "Record ID",
+                "Timestamp (UTC)",
+                "Type",
+                "Customer ID",
+                "Tenure",
+                "Monthly Charges",
+                "Probability",
+                "Predicted Class",
+                "Risk Category"
+            ]
+            st.dataframe(history_df[display_history_cols], use_container_width=True, height=320)
+
+            # Export and Management Controls
+            col_exp, col_clear = st.columns([2, 1.2], gap="large")
+            
+            with col_exp:
+                export_h_rows = []
+                for r in h_rows:
+                    export_h_rows.append({
+                        "id": r["Record ID"],
+                        "timestamp_utc": r["Timestamp (UTC)"],
+                        "prediction_type": r["Type"].lower(),
+                        "customer_id": r["Customer ID"],
+                        "tenure_months": r["Tenure"],
+                        "monthly_charges_usd": float(str(r["Monthly Charges"]).replace("$", "")),
+                        "churn_probability": r["_raw_prob"],
+                        "churn_probability_pct": r["_raw_prob_pct"],
+                        "prediction": r["_prediction"],
+                        "predicted_class": r["Predicted Class"],
+                        "risk_category": str(r["Risk Category"]).replace("⚠️ ", "").replace("✅ ", ""),
+                        "model_version": r["_model_ver"]
+                    })
+                exp_h_df = pd.DataFrame(export_h_rows)
+                h_buffer = io.StringIO()
+                exp_h_df.to_csv(h_buffer, index=False)
+                st.download_button(
+                    label="📥 Export Filtered History (CSV)",
+                    data=h_buffer.getvalue(),
+                    file_name=f"prediction_history_export_{int(time.time())}.csv",
+                    mime="text/csv",
+                    use_container_width=True
+                )
+
+            with col_clear:
+                with st.popover("🗑️ Clear History"):
+                    st.markdown("⚠️ **Danger Zone**")
+                    st.caption("Are you sure you want to permanently delete all prediction history records from the SQLite database?")
+                    confirm_box = st.checkbox("Yes, permanently delete records", value=False)
+                    if st.button("Confirm & Delete", type="primary", use_container_width=True):
+                        if confirm_box:
+                            try:
+                                del_resp = requests.delete(f"{api_url}/history?confirmed=true", timeout=4.0)
+                                if del_resp.status_code == 200:
+                                    st.success("History database successfully cleared.")
+                                    time.sleep(0.5)
+                                    st.rerun()
+                                else:
+                                    st.error(f"Error clearing history: {del_resp.text}")
+                            except Exception as d_err:
+                                st.error(f"Connection error: {d_err}")
+                        else:
+                            st.warning("Please check the confirmation box before deleting.")
+
+        else:
+            st.markdown("""
+            <div class="empty-state-box">
+                <div style="font-size: 1.8rem; margin-bottom: 8px;">📭</div>
+                <div style="font-size: 1.05rem; font-weight: 600; color: #1e293b; margin-bottom: 4px;">No History Records Found</div>
+                <div style="font-size: 0.88rem; max-width: 440px; margin: 0 auto;">
+                    No prediction records match the active filters. Run single or batch predictions to populate persistent history.
+                </div>
+            </div>
+            """, unsafe_allow_html=True)

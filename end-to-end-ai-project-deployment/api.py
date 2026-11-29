@@ -1,11 +1,23 @@
-﻿import logging
+﻿"""
+FastAPI Backend for End-to-End AI Churn Prediction Service.
+Features:
+- Strict Pydantic v2 input validation (forbids extra fields, non-finite floats, booleans, out-of-range values).
+- Structured logging omitting sensitive customer data.
+- Health / readiness check verifying model availability.
+- Single and batch inference routes.
+- Persistent SQLite prediction history logging and retrieval.
+- Robust exception handling without leaking internal stack traces.
+- CORS middleware for frontend and web client connectivity.
+"""
+import logging
 from typing import Any, Dict, List, Optional
-from fastapi import FastAPI, HTTPException, Request, status
+from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
+import database
 import engine
 from engine import predict, is_model_ready, get_model_metadata
 
@@ -20,9 +32,10 @@ app = FastAPI(
     title="Customer Churn Prediction API",
     description=(
         "Production-ready MLOps API for customer churn probability inference. "
-        "Provides strict validation, health readiness probing, batch scoring, and educational baseline provenance."
+        "Provides strict validation, health readiness probing, batch scoring, "
+        "persistent prediction history, and educational baseline provenance."
     ),
-    version="1.0.0",
+    version="1.1.0",
     docs_url="/docs",
     redoc_url="/redoc",
 )
@@ -42,10 +55,15 @@ class PredictionInput(BaseModel):
         extra="forbid",
         json_schema_extra={
             "example": {
+                "customer_id": "CUST-001",
                 "tenure_months": 12,
                 "monthly_charges_usd": 70.0
             }
         }
+    )
+    customer_id: Optional[str] = Field(
+        default=None,
+        description="Optional customer or record identifier."
     )
     tenure_months: int = Field(
         ...,
@@ -139,6 +157,8 @@ class HealthResponse(BaseModel):
     is_baseline_educational: bool
 
 
+# --- Exception Handlers ---
+
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = []
@@ -174,13 +194,16 @@ async def generic_exception_handler(request: Request, exc: Exception):
     )
 
 
+# --- Endpoints ---
+
 @app.get("/", tags=["General"])
 def root() -> Dict[str, Any]:
     return {
         "service": "Customer Churn Prediction API",
-        "version": "1.0.0",
+        "version": "1.1.0",
         "health": "/health",
-        "documentation": "/docs"
+        "documentation": "/docs",
+        "history": "/history"
     }
 
 
@@ -206,6 +229,23 @@ def create_prediction(body: PredictionInput):
     logger.info("Executing single prediction request for tenure=%d months", body.tenure_months)
     try:
         result = predict(body.tenure_months, body.monthly_charges_usd)
+        
+        # Persist to database upon successful inference
+        try:
+            cid = body.customer_id if body.customer_id and body.customer_id.strip() else "SINGLE-USER"
+            database.insert_prediction(
+                prediction_type="single",
+                customer_id=cid,
+                tenure_months=body.tenure_months,
+                monthly_charges_usd=body.monthly_charges_usd,
+                churn_probability=result["churn_probability"],
+                prediction=result["prediction"],
+                predicted_class=result["predicted_class"],
+                model_version=result["model_version"]
+            )
+        except Exception as db_err:
+            logger.error("Failed to log single prediction to history database: %s", db_err)
+
         return result
     except ValueError as ve:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(ve))
@@ -221,24 +261,40 @@ def create_prediction(body: PredictionInput):
 def create_batch_prediction(body: BatchPredictionRequest):
     logger.info("Executing batch prediction request for %d records", len(body.batch))
     results: List[BatchPredictionItemResponse] = []
+    db_records: List[Dict[str, Any]] = []
     model_ver = "unknown"
     try:
         for idx, item in enumerate(body.batch):
             cid = item.customer_id if item.customer_id is not None and str(item.customer_id).strip() != "" else f"ROW-{idx + 1}"
             pred = predict(item.tenure_months, item.monthly_charges_usd)
             model_ver = pred.get("model_version", "unknown")
-            results.append(
-                BatchPredictionItemResponse(
-                    index=idx,
-                    customer_id=cid,
-                    tenure_months=item.tenure_months,
-                    monthly_charges_usd=item.monthly_charges_usd,
-                    churn_probability=pred["churn_probability"],
-                    prediction=pred["prediction"],
-                    predicted_class=pred["predicted_class"],
-                    model_version=model_ver
-                )
+            item_resp = BatchPredictionItemResponse(
+                index=idx,
+                customer_id=cid,
+                tenure_months=item.tenure_months,
+                monthly_charges_usd=item.monthly_charges_usd,
+                churn_probability=pred["churn_probability"],
+                prediction=pred["prediction"],
+                predicted_class=pred["predicted_class"],
+                model_version=model_ver
             )
+            results.append(item_resp)
+            db_records.append({
+                "customer_id": cid,
+                "tenure_months": item.tenure_months,
+                "monthly_charges_usd": item.monthly_charges_usd,
+                "churn_probability": pred["churn_probability"],
+                "prediction": pred["prediction"],
+                "predicted_class": pred["predicted_class"],
+                "model_version": model_ver
+            })
+
+        # Persist batch to database
+        try:
+            database.insert_batch_predictions(db_records)
+        except Exception as db_err:
+            logger.error("Failed to log batch predictions to history database: %s", db_err)
+
         return BatchPredictionResponse(
             total_processed=len(results),
             model_version=model_ver,
@@ -251,4 +307,56 @@ def create_batch_prediction(body: BatchPredictionRequest):
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Batch model inference execution failure"
+        )
+
+
+# --- History Endpoints ---
+
+@app.get("/history", tags=["History"])
+def get_prediction_history(
+    limit: int = Query(100, ge=1, le=1000, description="Max records to return"),
+    offset: int = Query(0, ge=0, description="Number of records to skip"),
+    start_date: Optional[str] = Query(None, description="Start date filter (YYYY-MM-DD)"),
+    end_date: Optional[str] = Query(None, description="End date filter (YYYY-MM-DD)"),
+    prediction_type: Optional[str] = Query(None, description="Filter by type ('single' or 'batch')"),
+    risk_category: Optional[str] = Query(None, description="Filter by risk ('high' or 'low')"),
+    customer_id: Optional[str] = Query(None, description="Search by customer ID")
+):
+    try:
+        data = database.get_history(
+            limit=limit,
+            offset=offset,
+            start_date=start_date,
+            end_date=end_date,
+            prediction_type=prediction_type,
+            risk_category=risk_category,
+            customer_id=customer_id
+        )
+        return data
+    except Exception as exc:
+        logger.error("Failed to query prediction history: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not retrieve prediction history"
+        )
+
+
+@app.delete("/history", tags=["History"])
+def clear_prediction_history(
+    confirmed: bool = Query(False, description="Explicit confirmation required to clear all records")
+):
+    if not confirmed:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Confirmation required: pass 'confirmed=true' to delete prediction history."
+        )
+    try:
+        deleted = database.clear_history()
+        logger.info("Cleared %d prediction history records", deleted)
+        return {"status": "ok", "deleted_records": deleted}
+    except Exception as exc:
+        logger.error("Failed to clear prediction history: %s", exc)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not clear prediction history"
         )
