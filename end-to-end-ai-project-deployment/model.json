@@ -1,0 +1,21 @@
+{
+  "version": "toy-churn-1",
+  "features": [
+    "tenure_months",
+    "monthly_charges_usd"
+  ],
+  "mean": [
+    24,
+    60
+  ],
+  "scale": [
+    24,
+    40
+  ],
+  "weights": [
+    -0.6,
+    0.7
+  ],
+  "bias": -1.5,
+  "threshold": 0.5
+}

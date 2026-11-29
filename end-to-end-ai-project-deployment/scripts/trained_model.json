@@ -1,0 +1,40 @@
+{
+  "version": "trained-churn-v1.0",
+  "provenance": {
+    "algorithm": "Standardized Logistic Regression",
+    "train_samples": 400,
+    "test_samples": 100,
+    "random_seed": 42,
+    "metrics": {
+      "test_samples": 100,
+      "accuracy": 0.94,
+      "precision": 0.8148,
+      "recall": 0.9565,
+      "f1_score": 0.88,
+      "confusion_matrix": {
+        "tp": 22,
+        "tn": 72,
+        "fp": 5,
+        "fn": 1
+      }
+    }
+  },
+  "features": [
+    "tenure_months",
+    "monthly_charges_usd"
+  ],
+  "mean": [
+    37.05,
+    69.7407
+  ],
+  "scale": [
+    20.8624,
+    27.9746
+  ],
+  "weights": [
+    -2.6941,
+    1.4528
+  ],
+  "bias": -2.3544,
+  "threshold": 0.5
+}

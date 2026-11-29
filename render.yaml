@@ -1,0 +1,21 @@
+# Render Infrastructure-as-Code Blueprint
+services:
+  # 1. FastAPI Backend Web Service
+  - type: web
+    name: retainai-backend
+    env: python
+    buildCommand: pip install -r requirements-api.txt
+    startCommand: uvicorn api:app --host 0.0.0.0 --port 
+    healthCheckPath: /health
+    autoDeploy: true
+
+  # 2. Streamlit Frontend Web Service
+  - type: web
+    name: retainai-frontend
+    env: python
+    buildCommand: pip install -r requirements.txt
+    startCommand: streamlit run ui.py --server.port  --server.address 0.0.0.0 --server.headless true
+    envVars:
+      - key: API_URL
+        sync: false
+    autoDeploy: true
