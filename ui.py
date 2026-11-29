@@ -1,10 +1,16 @@
 """
 RetainAI - Customer Churn Prediction Platform (Streamlit Frontend)
-Modern SaaS Dashboard with deep green accents, compact layout,
-and real-time HTTP integration with FastAPI inference backend.
+Modern SaaS Dashboard featuring:
+- Single Customer Real-Time Prediction
+- Batch Customer CSV Upload, Validation, Prediction & Export
+- Deep green accents, responsive layout, and live health monitoring.
 """
+import io
+import math
 import os
 import time
+from typing import Any, Dict, List, Tuple
+import pandas as pd
 import requests
 import streamlit as st
 
@@ -16,10 +22,10 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Custom SaaS CSS with tight spacing, deep green accents, and no wasted whitespace
+# Custom SaaS CSS with high contrast, deep green accents, and toolbar clearance
 st.markdown("""
 <style>
-    /* Remove default excessive Streamlit top margin */
+    /* Header clearance: ensure content clears Streamlit's fixed top header/toolbar */
     header[data-testid="stHeader"] {
         background-color: rgba(248, 250, 252, 0.85) !important;
         backdrop-filter: blur(8px) !important;
@@ -41,7 +47,7 @@ st.markdown("""
     
     /* Main Header styling */
     .dashboard-header {
-        margin-bottom: 1rem;
+        margin-bottom: 0.8rem;
         padding-bottom: 0.5rem;
         border-bottom: 1px solid #e2e8f0;
     }
@@ -182,11 +188,29 @@ st.markdown("""
         padding: 9px 18px !important;
         width: 100% !important;
         transition: all 0.15s ease-in-out;
-        margin-top: 6px;
+        margin-top: 4px;
     }
     .stButton>button:hover {
         background-color: #094025 !important;
         box-shadow: 0 2px 8px rgba(14, 95, 56, 0.25) !important;
+    }
+
+    /* High contrast text */
+    label[data-testid="stWidgetLabel"] p,
+    .stWidgetLabel p {
+        color: #0f172a !important;
+        font-weight: 600 !important;
+        font-size: 0.9rem !important;
+    }
+    .stButton>button,
+    .stButton>button p,
+    .stButton>button span {
+        color: #ffffff !important;
+    }
+    [data-testid="stSidebar"] h3,
+    [data-testid="stSidebar"] strong,
+    [data-testid="stSidebar"] p {
+        color: #0f172a !important;
     }
 
     /* Compact Sidebar */
@@ -195,7 +219,7 @@ st.markdown("""
         border-right: 1px solid #e2e8f0;
     }
     [data-testid="stSidebar"] .block-container {
-        padding-top: 3.8rem !important;
+        padding-top: 1.2rem !important;
         padding-left: 1.2rem !important;
         padding-right: 1.2rem !important;
     }
@@ -223,29 +247,21 @@ st.markdown("""
         color: #64748b;
     }
 
-    /* Ensure high contrast for all widget labels */
-    label[data-testid="stWidgetLabel"] p,
-    .stWidgetLabel p {
-        color: #0f172a !important;
-        font-weight: 600 !important;
-        font-size: 0.9rem !important;
+    /* Tab styling */
+    .stTabs [data-baseweb="tab-list"] {
+        gap: 8px;
+        margin-bottom: 12px;
     }
-    
-    /* Ensure button text remains crisp white */
-    .stButton>button,
-    .stButton>button p,
-    .stButton>button span {
-        color: #ffffff !important;
-        background-color: #0e5f38 !important;
+    .stTabs [data-baseweb="tab"] {
+        font-weight: 600;
+        font-size: 0.92rem;
+        border-radius: 6px 6px 0 0;
+        padding: 8px 16px;
     }
-    
-    /* Ensure sidebar headings and text have strong contrast */
-    [data-testid="stSidebar"] h3,
-    [data-testid="stSidebar"] strong,
-    [data-testid="stSidebar"] p {
-        color: #0f172a !important;
+    .stTabs [aria-selected="true"] {
+        color: #0e5f38 !important;
+        border-bottom-color: #0e5f38 !important;
     }
-
 </style>
 """, unsafe_allow_html=True)
 
@@ -257,6 +273,8 @@ if "tenure" not in st.session_state:
     st.session_state.tenure = 12
 if "monthly_charges" not in st.session_state:
     st.session_state.monthly_charges = 70.0
+if "batch_results" not in st.session_state:
+    st.session_state.batch_results = None
 
 
 def check_api_health(api_base: str):
@@ -268,8 +286,101 @@ def check_api_health(api_base: str):
         if resp.status_code == 200:
             return True, resp.json(), latency_ms
         return False, {"error": f"HTTP {resp.status_code}"}, latency_ms
-    except requests.exceptions.RequestException as e:
+    except requests.exceptions.RequestException:
         return False, {"error": "Service Unreachable"}, 0
+
+
+def validate_and_parse_csv(df: pd.DataFrame) -> Tuple[bool, List[Dict[str, Any]], List[str]]:
+    errors: List[str] = []
+    if df is None or df.empty:
+        return False, [], ["The uploaded CSV file contains no data rows."]
+
+    if len(df) > 1000:
+        return False, [], [f"File exceeds maximum batch limit of 1000 rows (found {len(df)} rows)."]
+
+    # Check for duplicate columns
+    cols_lower = [str(c).strip().lower() for c in df.columns]
+    if len(cols_lower) != len(set(cols_lower)):
+        return False, [], ["CSV header contains duplicate column names."]
+
+    # Required columns check
+    req_cols = {"tenure_months", "monthly_charges_usd"}
+    missing = req_cols - set(cols_lower)
+    if missing:
+        return False, [], [f"Missing required column(s): {', '.join(sorted(missing))}. Expected 'tenure_months' and 'monthly_charges_usd'."]
+
+    # Map column names case-insensitively
+    col_map = {str(c).strip().lower(): c for c in df.columns}
+    tenure_col = col_map["tenure_months"]
+    charges_col = col_map["monthly_charges_usd"]
+    cid_col = col_map.get("customer_id", None)
+
+    valid_records: List[Dict[str, Any]] = []
+
+    for idx, row in df.iterrows():
+        row_num = idx + 1  # 1-based row indexing for user clarity
+        
+        # Tenure validation
+        raw_tenure = row[tenure_col]
+        if pd.isna(raw_tenure) or raw_tenure == "":
+            errors.append(f"Row {row_num}: 'tenure_months' is missing or null.")
+            continue
+        if isinstance(raw_tenure, bool):
+            errors.append(f"Row {row_num}: 'tenure_months' cannot be a boolean ({raw_tenure}).")
+            continue
+        try:
+            tenure_float = float(raw_tenure)
+            if not math.isfinite(tenure_float):
+                errors.append(f"Row {row_num}: 'tenure_months' must be a finite number.")
+                continue
+            if not tenure_float.is_integer():
+                errors.append(f"Row {row_num}: 'tenure_months' must be an integer, got {tenure_float}.")
+                continue
+            tenure_int = int(tenure_float)
+            if not (0 <= tenure_int <= 120):
+                errors.append(f"Row {row_num}: 'tenure_months' ({tenure_int}) is out of supported range [0, 120].")
+                continue
+        except (ValueError, TypeError):
+            errors.append(f"Row {row_num}: 'tenure_months' ({raw_tenure}) is not a valid number.")
+            continue
+
+        # Monthly Charges validation
+        raw_charges = row[charges_col]
+        if pd.isna(raw_charges) or raw_charges == "":
+            errors.append(f"Row {row_num}: 'monthly_charges_usd' is missing or null.")
+            continue
+        if isinstance(raw_charges, bool):
+            errors.append(f"Row {row_num}: 'monthly_charges_usd' cannot be a boolean ({raw_charges}).")
+            continue
+        try:
+            charges_float = float(raw_charges)
+            if not math.isfinite(charges_float):
+                errors.append(f"Row {row_num}: 'monthly_charges_usd' must be a finite number (NaN/inf not allowed).")
+                continue
+            if not (0.0 <= charges_float <= 500.0):
+                errors.append(f"Row {row_num}: 'monthly_charges_usd' (${charges_float:.2f}) is out of supported range [0.0, 500.0].")
+                continue
+        except (ValueError, TypeError):
+            errors.append(f"Row {row_num}: 'monthly_charges_usd' ({raw_charges}) is not a valid numeric value.")
+            continue
+
+        # Customer ID
+        cid = None
+        if cid_col is not None and not pd.isna(row[cid_col]) and str(row[cid_col]).strip() != "":
+            cid = str(row[cid_col]).strip()
+        else:
+            cid = f"ROW-{row_num}"
+
+        valid_records.append({
+            "customer_id": cid,
+            "tenure_months": tenure_int,
+            "monthly_charges_usd": round(charges_float, 2)
+        })
+
+    if errors:
+        return False, [], errors
+
+    return True, valid_records, []
 
 
 # --- Left Sidebar ---
@@ -285,12 +396,12 @@ with st.sidebar:
 
     if is_healthy:
         st.markdown(f'<span class="badge badge-online">● Backend Online ({latency}ms)</span>', unsafe_allow_html=True)
-        st.caption(f"Artifact: {health_info.get('model_version', 'N/A')}")
+        st.caption(f"Artifact: `{health_info.get('model_version', 'N/A')}`")
     else:
         st.markdown('<span class="badge badge-offline">● Backend Offline</span>', unsafe_allow_html=True)
-        st.caption(f"Status: {health_info.get('error', 'Down')}")
+        st.caption(f"Status: `{health_info.get('error', 'Down')}`")
 
-    st.markdown("--- ")
+    st.markdown("---")
     st.markdown("**Quick Profile Presets**")
     col_p1, col_p2 = st.columns(2)
     with col_p1:
@@ -304,19 +415,20 @@ with st.sidebar:
             st.session_state.monthly_charges = 45.0
             st.rerun()
 
-    st.markdown("--- ")
+    st.markdown("---")
     st.markdown("**Architecture Specs**")
     st.markdown("""
-    - **Model**: Logistic Regression
-    - **Inference**: POST /predict
-    - **Health Probe**: GET /health
+    - **Classifier**: Logistic Regression
+    - **Single Route**: `POST /predict`
+    - **Batch Route**: `POST /predict/batch`
+    - **Health Probe**: `GET /health`
     - **Engine**: FastAPI + Pydantic v2
     """)
 
     st.markdown("""
     <div class="disclaimer-card">
         <strong>Educational Baseline Notice</strong><br>
-        This model utilizes standardized linear weights for educational demonstration and MLOps deployment practice. Not validated for production customer decisions.
+        This model utilizes standardized linear weights for educational demonstration and MLOps deployment practice. Not validated for real-world customer decisions.
     </div>
     """, unsafe_allow_html=True)
 
@@ -329,156 +441,385 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-# --- Balanced 2-Column Layout ---
-col_form, col_result = st.columns([1, 1.15], gap="medium")
-
-with col_form:
-    st.markdown("""
-    <div class="card-title">👤 Customer Profile Input</div>
-    <div class="card-subtitle">Specify account duration and billing tier to compute churn probability.</div>
-    """, unsafe_allow_html=True)
-
-    with st.form("churn_form"):
-        tenure_val = st.number_input(
-            "Account Tenure (Months)",
-            min_value=0,
-            max_value=120,
-            value=int(st.session_state.tenure),
-            step=1,
-            help="Duration of subscription (0 to 120 months)"
-        )
-
-        charges_val = st.number_input(
-            "Monthly Charges ($ USD)",
-            min_value=0.0,
-            max_value=500.0,
-            value=float(st.session_state.monthly_charges),
-            step=5.0,
-            format="%.2f",
-            help="Recurring monthly billing amount (0 to 500 USD)"
-        )
-
-        predict_btn = st.form_submit_button("⚡ Predict Churn Risk", use_container_width=True)
+# --- Organized Tabs: Single vs Batch Prediction ---
+tab_single, tab_batch = st.tabs(["👤 Single Customer Prediction", "📁 Batch Churn Prediction"])
 
 
-with col_result:
-    st.markdown("""
-    <div class="card-title">📊 Prediction & Risk Analytics</div>
-    <div class="card-subtitle">Model output, probability breakdown, and actionable retention strategies.</div>
-    """, unsafe_allow_html=True)
+# ==============================================================================
+# TAB 1: SINGLE CUSTOMER PREDICTION
+# ==============================================================================
+with tab_single:
+    col_form, col_result = st.columns([1, 1.15], gap="medium")
 
-    if predict_btn:
-        if not is_healthy:
-            st.error(
-                f"❌ Cannot reach backend at {api_url}. "
-                "Please verify the FastAPI server is running via: python -m uvicorn api:app --port 8000"
+    with col_form:
+        st.markdown("""
+        <div class="card-title">👤 Customer Profile Input</div>
+        <div class="card-subtitle">Specify account duration and billing tier to compute churn probability.</div>
+        """, unsafe_allow_html=True)
+
+        with st.form("churn_form"):
+            tenure_val = st.number_input(
+                "Account Tenure (Months)",
+                min_value=0,
+                max_value=120,
+                value=int(st.session_state.tenure),
+                step=1,
+                help="Duration of subscription (0 to 120 months)"
             )
+
+            charges_val = st.number_input(
+                "Monthly Charges ($ USD)",
+                min_value=0.0,
+                max_value=500.0,
+                value=float(st.session_state.monthly_charges),
+                step=5.0,
+                format="%.2f",
+                help="Recurring monthly billing amount (0 to 500 USD)"
+            )
+
+            predict_btn = st.form_submit_button("⚡ Predict Churn Risk", use_container_width=True)
+
+    with col_result:
+        st.markdown("""
+        <div class="card-title">📊 Prediction & Risk Analytics</div>
+        <div class="card-subtitle">Model output, probability breakdown, and actionable retention strategies.</div>
+        """, unsafe_allow_html=True)
+
+        if predict_btn:
+            if not is_healthy:
+                st.error(
+                    f"❌ Cannot reach backend at `{api_url}`. "
+                    "Please verify the FastAPI server is running via: `python -m uvicorn api:app --port 8000`"
+                )
+            else:
+                payload = {
+                    "tenure_months": int(tenure_val),
+                    "monthly_charges_usd": float(charges_val)
+                }
+                with st.spinner("Executing real-time inference via REST API..."):
+                    try:
+                        t_start = time.time()
+                        resp = requests.post(
+                            f"{api_url}/predict",
+                            json=payload,
+                            headers={"Content-Type": "application/json"},
+                            timeout=4.0
+                        )
+                        latency_ms = int((time.time() - t_start) * 1000)
+
+                        if resp.status_code == 200:
+                            data = resp.json()
+                            prob = float(data.get("churn_probability", 0.0))
+                            prob_pct = prob * 100.0
+                            is_churn = data.get("prediction", 0) == 1
+                            predicted_label = data.get("predicted_class", "Likely to Churn" if is_churn else "Unlikely to Churn")
+                            model_ver = data.get("model_version", "unknown")
+
+                            # Dynamic result card
+                            if is_churn:
+                                st.markdown(f"""
+                                <div class="risk-banner-high">
+                                    <div class="risk-header">
+                                        <div class="risk-title-high">⚠️ High Risk: {predicted_label}</div>
+                                        <span class="badge" style="background:#ffe4e6; color:#9f1239; border:1px solid #fecdd3;">ELEVATED RISK</span>
+                                    </div>
+                                    <div class="prob-large prob-large-high">{prob_pct:.1f}%</div>
+                                    <div style="font-size:0.86rem; color:#881337;">High probability of cancellation detected due to short tenure relative to pricing tier.</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+                            else:
+                                st.markdown(f"""
+                                <div class="risk-banner-low">
+                                    <div class="risk-header">
+                                        <div class="risk-title-low">✅ Low Risk: {predicted_label}</div>
+                                        <span class="badge" style="background:#dcfce7; color:#166534; border:1px solid #bbf7d0;">STABLE ACCOUNT</span>
+                                    </div>
+                                    <div class="prob-large prob-large-low">{prob_pct:.1f}%</div>
+                                    <div style="font-size:0.86rem; color:#14532d;">Low probability of churn. Subscriber metrics indicate strong account retention.</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                            # Probability Meter
+                            st.progress(min(max(prob, 0.0), 1.0))
+
+                            # Compact Metrics Summary
+                            m1, m2, m3 = st.columns(3)
+                            with m1:
+                                st.markdown(f"""
+                                <div class="metric-chip">
+                                    <div class="metric-chip-label">Probability</div>
+                                    <div class="metric-chip-value">{prob_pct:.1f}%</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+                            with m2:
+                                st.markdown(f"""
+                                <div class="metric-chip">
+                                    <div class="metric-chip-label">Classification</div>
+                                    <div class="metric-chip-value">{predicted_label}</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+                            with m3:
+                                st.markdown(f"""
+                                <div class="metric-chip">
+                                    <div class="metric-chip-label">API Latency</div>
+                                    <div class="metric-chip-value">{latency_ms} ms</div>
+                                </div>
+                                """, unsafe_allow_html=True)
+
+                            # Actionable Next Steps
+                            st.markdown("<div style='margin-top: 12px;'></div>", unsafe_allow_html=True)
+                            if is_churn:
+                                st.warning(
+                                    "💡 **Recommended Action**: Trigger proactive outreach call, offer a 15% annual commitment discount, and conduct an onboarding health review."
+                                )
+                            else:
+                                st.success(
+                                    "🌟 **Recommended Action**: Account is healthy. Eligible for premium add-ons cross-sell and VIP feature beta enrollment."
+                                )
+
+                        elif resp.status_code == 422:
+                            detail = resp.json().get("detail", "Validation Failed")
+                            st.error(f"❌ Validation Error (HTTP 422): {detail}")
+                        else:
+                            st.error(f"❌ Server Error (HTTP {resp.status_code}): {resp.text}")
+
+                    except requests.exceptions.Timeout:
+                        st.error("⏳ Inference request timed out (>4.0s).")
+                    except requests.exceptions.ConnectionError:
+                        st.error(f"🔌 Failed to connect to FastAPI server at `{api_url}`.")
+                    except Exception as ex:
+                        st.error(f"⚠️ Client error: {str(ex)}")
+
         else:
-            payload = {
-                "tenure_months": int(tenure_val),
-                "monthly_charges_usd": float(charges_val)
-            }
-            with st.spinner("Executing real-time inference via REST API..."):
-                try:
-                    t_start = time.time()
-                    resp = requests.post(
-                        f"{api_url}/predict",
-                        json=payload,
-                        headers={"Content-Type": "application/json"},
-                        timeout=4.0
-                    )
-                    latency_ms = int((time.time() - t_start) * 1000)
+            st.markdown("""
+            <div class="empty-state-box">
+                <div style="font-size: 1.8rem; margin-bottom: 8px;">🎯</div>
+                <div style="font-size: 1.05rem; font-weight: 600; color: #1e293b; margin-bottom: 4px;">Ready for Inference</div>
+                <div style="font-size: 0.88rem; max-width: 360px; margin: 0 auto;">
+                    Adjust customer subscription metrics on the left and click <strong>Predict Churn Risk</strong> to run real-time inference.
+                </div>
+            </div>
+            """, unsafe_allow_html=True)
 
-                    if resp.status_code == 200:
-                        data = resp.json()
-                        prob = float(data.get("churn_probability", 0.0))
-                        prob_pct = prob * 100.0
-                        is_churn = data.get("prediction", 0) == 1
-                        predicted_label = data.get("predicted_class", "Likely to Churn" if is_churn else "Unlikely to Churn")
-                        model_ver = data.get("model_version", "unknown")
 
-                        # Dynamic result card
-                        if is_churn:
-                            st.markdown(f"""
-                            <div class="risk-banner-high">
-                                <div class="risk-header">
-                                    <div class="risk-title-high">⚠️ High Risk: {predicted_label}</div>
-                                    <span class="badge" style="background:#ffe4e6; color:#9f1239; border:1px solid #fecdd3;">ELEVATED RISK</span>
-                                </div>
-                                <div class="prob-large prob-large-high">{prob_pct:.1f}%</div>
-                                <div style="font-size:0.86rem; color:#881337;">High probability of cancellation detected due to short tenure relative to pricing tier.</div>
-                            </div>
-                            """, unsafe_allow_html=True)
-                        else:
-                            st.markdown(f"""
-                            <div class="risk-banner-low">
-                                <div class="risk-header">
-                                    <div class="risk-title-low">✅ Low Risk: {predicted_label}</div>
-                                    <span class="badge" style="background:#dcfce7; color:#166534; border:1px solid #bbf7d0;">STABLE ACCOUNT</span>
-                                </div>
-                                <div class="prob-large prob-large-low">{prob_pct:.1f}%</div>
-                                <div style="font-size:0.86rem; color:#14532d;">Low probability of churn. Subscriber metrics indicate strong account retention.</div>
-                            </div>
-                            """, unsafe_allow_html=True)
+# ==============================================================================
+# TAB 2: BATCH CUSTOMER CHURN PREDICTION
+# ==============================================================================
+with tab_batch:
+    st.markdown("""
+    <div class="card-title">📁 Batch Churn Prediction</div>
+    <div class="card-subtitle">Upload a CSV file containing multiple customer profiles to evaluate retention risk in bulk.</div>
+    """, unsafe_allow_html=True)
 
-                        # Probability Meter
-                        st.progress(min(max(prob, 0.0), 1.0))
+    col_upload, col_sample = st.columns([2.5, 1], gap="medium")
+    
+    with col_upload:
+        uploaded_file = st.file_uploader(
+            "Upload Customer CSV File",
+            type=["csv"],
+            help="CSV must contain 'tenure_months' and 'monthly_charges_usd' columns. An optional 'customer_id' column is supported."
+        )
 
-                        # Compact Metrics Summary
-                        m1, m2, m3 = st.columns(3)
-                        with m1:
-                            st.markdown(f"""
-                            <div class="metric-chip">
-                                <div class="metric-chip-label">Probability</div>
-                                <div class="metric-chip-value">{prob_pct:.1f}%</div>
-                            </div>
-                            """, unsafe_allow_html=True)
-                        with m2:
-                            st.markdown(f"""
-                            <div class="metric-chip">
-                                <div class="metric-chip-label">Classification</div>
-                                <div class="metric-chip-value">{predicted_label}</div>
-                            </div>
-                            """, unsafe_allow_html=True)
-                        with m3:
-                            st.markdown(f"""
-                            <div class="metric-chip">
-                                <div class="metric-chip-label">API Latency</div>
-                                <div class="metric-chip-value">{latency_ms} ms</div>
-                            </div>
-                            """, unsafe_allow_html=True)
+    with col_sample:
+        st.markdown("**Sample Template**")
+        st.caption("Need a sample file to test batch predictions?")
+        sample_csv_text = "customer_id,tenure_months,monthly_charges_usd\nCUST-101,3,120.00\nCUST-102,48,45.00\nCUST-103,12,80.00\nCUST-104,60,35.00\nCUST-105,6,100.00\n"
+        st.download_button(
+            label="📄 Download Sample CSV",
+            data=sample_csv_text,
+            file_name="sample_customers_batch.csv",
+            mime="text/csv",
+            use_container_width=True
+        )
 
-                        # Actionable Next Steps
-                        st.markdown("<div style='margin-top: 12px;'></div>", unsafe_allow_html=True)
-                        if is_churn:
-                            st.warning(
-                                "💡 **Recommended Action**: Trigger proactive outreach call, offer a 15% annual commitment discount, and conduct an onboarding health review."
-                            )
-                        else:
-                            st.success(
-                                "🌟 **Recommended Action**: Account is healthy. Eligible for premium add-ons cross-sell and VIP feature beta enrollment."
-                            )
+    if uploaded_file is not None:
+        try:
+            df_upload = pd.read_csv(uploaded_file)
+            is_valid, parsed_records, validation_errors = validate_and_parse_csv(df_upload)
 
-                    elif resp.status_code == 422:
-                        detail = resp.json().get("detail", "Validation Failed")
-                        st.error(f"❌ Validation Error (HTTP 422): {detail}")
+            if not is_valid:
+                st.error("❌ **CSV Validation Failed**")
+                st.markdown(f"Found **{len(validation_errors)}** issue(s) that must be resolved before executing inference:")
+                for err in validation_errors[:15]:
+                    st.markdown(f"- ⚠️ {err}")
+                if len(validation_errors) > 15:
+                    st.caption(f"... and {len(validation_errors) - 15} more error(s).")
+            else:
+                st.success(f"✅ **CSV Validated Successfully**: {len(parsed_records)} customer records ready for scoring.")
+                
+                with st.expander("🔍 Preview Validated Records", expanded=False):
+                    preview_df = pd.DataFrame(parsed_records)
+                    st.dataframe(preview_df.head(10), use_container_width=True)
+
+                col_btn, _ = st.columns([1, 2])
+                with col_btn:
+                    run_batch = st.button("⚡ Generate Batch Predictions", use_container_width=True)
+
+                if run_batch:
+                    if not is_healthy:
+                        st.error(f"❌ Cannot connect to FastAPI backend at `{api_url}`. Please ensure the backend server is running.")
                     else:
-                        st.error(f"❌ Server Error (HTTP {resp.status_code}): {resp.text}")
+                        with st.spinner(f"Processing batch inference for {len(parsed_records)} customers via FastAPI..."):
+                            try:
+                                t0 = time.time()
+                                batch_payload = {"batch": parsed_records}
+                                resp = requests.post(
+                                    f"{api_url}/predict/batch",
+                                    json=batch_payload,
+                                    headers={"Content-Type": "application/json"},
+                                    timeout=15.0
+                                )
+                                batch_latency = int((time.time() - t0) * 1000)
 
-                except requests.exceptions.Timeout:
-                    st.error("⏳ Inference request timed out (>4.0s).")
-                except requests.exceptions.ConnectionError:
-                    st.error(f"🔌 Failed to connect to FastAPI server at {api_url}.")
-                except Exception as ex:
-                    st.error(f"⚠️ Client error: {str(ex)}")
+                                if resp.status_code == 200:
+                                    resp_data = resp.json()
+                                    raw_preds = resp_data.get("predictions", [])
+                                    
+                                    rows = []
+                                    high_risk_count = 0
+                                    low_risk_count = 0
+                                    total_prob = 0.0
 
-    else:
+                                    for p in raw_preds:
+                                        prob = float(p.get("churn_probability", 0.0))
+                                        prob_pct = round(prob * 100.0, 2)
+                                        is_c = p.get("prediction", 0) == 1
+                                        risk_label = "⚠️ High Risk" if is_c else "✅ Low Risk"
+                                        
+                                        if is_c:
+                                            high_risk_count += 1
+                                        else:
+                                            low_risk_count += 1
+                                        total_prob += prob_pct
+
+                                        rows.append({
+                                            "Customer ID": p.get("customer_id"),
+                                            "Tenure (Months)": p.get("tenure_months"),
+                                            "Monthly Charges ($)": f"${p.get('monthly_charges_usd'):.2f}",
+                                            "Churn Probability (%)": f"{prob_pct:.1f}%",
+                                            "Predicted Class": p.get("predicted_class"),
+                                            "Risk Category": risk_label,
+                                            "_raw_prob": prob,
+                                            "_raw_prob_pct": prob_pct,
+                                            "_prediction": p.get("prediction"),
+                                            "_model_version": p.get("model_version")
+                                        })
+
+                                    st.session_state.batch_results = {
+                                        "rows": rows,
+                                        "total": len(rows),
+                                        "high_risk": high_risk_count,
+                                        "low_risk": low_risk_count,
+                                        "avg_prob": round(total_prob / len(rows), 1) if rows else 0.0,
+                                        "latency_ms": batch_latency
+                                    }
+                                    st.rerun()
+
+                                elif resp.status_code == 422:
+                                    err_detail = resp.json().get("detail", "Validation Failed")
+                                    st.error(f"❌ Batch Validation Error (HTTP 422): {err_detail}")
+                                else:
+                                    st.error(f"❌ Backend Server Error (HTTP {resp.status_code}): {resp.text}")
+
+                            except requests.exceptions.Timeout:
+                                st.error("⏳ Batch request timed out (>15.0s). Try uploading a smaller batch.")
+                            except requests.exceptions.ConnectionError:
+                                st.error(f"🔌 Connection refused. Backend unreachable at `{api_url}`.")
+                            except Exception as ex:
+                                st.error(f"⚠️ Unexpected batch execution error: {str(ex)}")
+
+        except Exception as file_ex:
+            st.error(f"❌ Could not parse uploaded CSV file: {str(file_ex)}")
+
+    # Display Batch Results if available in session
+    if st.session_state.batch_results is not None:
+        b_res = st.session_state.batch_results
+        st.markdown("---")
+        st.markdown("### 📊 Batch Prediction Results & Summary Metrics")
+        
+        # 4 Summary Metric Cards
+        s1, s2, s3, s4 = st.columns(4)
+        with s1:
+            st.markdown(f"""
+            <div class="metric-chip">
+                <div class="metric-chip-label">Customers Processed</div>
+                <div class="metric-chip-value">{b_res['total']}</div>
+            </div>
+            """, unsafe_allow_html=True)
+        with s2:
+            st.markdown(f"""
+            <div class="metric-chip" style="border-left: 4px solid #ef4444;">
+                <div class="metric-chip-label">High Risk (Churn)</div>
+                <div class="metric-chip-value" style="color:#b91c1c;">{b_res['high_risk']} <span style="font-size:0.75rem; font-weight:normal;">({(b_res['high_risk']/b_res['total']*100):.1f}%)</span></div>
+            </div>
+            """, unsafe_allow_html=True)
+        with s3:
+            st.markdown(f"""
+            <div class="metric-chip" style="border-left: 4px solid #10b981;">
+                <div class="metric-chip-label">Low Risk (Retain)</div>
+                <div class="metric-chip-value" style="color:#047857;">{b_res['low_risk']} <span style="font-size:0.75rem; font-weight:normal;">({(b_res['low_risk']/b_res['total']*100):.1f}%)</span></div>
+            </div>
+            """, unsafe_allow_html=True)
+        with s4:
+            st.markdown(f"""
+            <div class="metric-chip">
+                <div class="metric-chip-label">Average Churn Prob.</div>
+                <div class="metric-chip-value">{b_res['avg_prob']}%</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+        st.markdown("<div style='margin-top: 14px;'></div>", unsafe_allow_html=True)
+
+        # Formatted Display Table
+        display_cols = [
+            "Customer ID",
+            "Tenure (Months)",
+            "Monthly Charges ($)",
+            "Churn Probability (%)",
+            "Predicted Class",
+            "Risk Category"
+        ]
+        results_df = pd.DataFrame(b_res["rows"])
+        st.dataframe(results_df[display_cols], use_container_width=True, height=280)
+
+        # Prepare Export CSV Data
+        export_rows = []
+        for r in b_res["rows"]:
+            export_rows.append({
+                "customer_id": r["Customer ID"],
+                "tenure_months": r["Tenure (Months)"],
+                "monthly_charges_usd": float(str(r["Monthly Charges ($)"]).replace("$", "")),
+                "churn_probability": r["_raw_prob"],
+                "churn_probability_pct": r["_raw_prob_pct"],
+                "prediction": r["_prediction"],
+                "predicted_class": r["Predicted Class"],
+                "risk_category": str(r["Risk Category"]).replace("⚠️ ", "").replace("✅ ", ""),
+                "model_version": r["_model_version"]
+            })
+        export_df = pd.DataFrame(export_rows)
+        csv_buffer = io.StringIO()
+        export_df.to_csv(csv_buffer, index=False)
+        csv_data = csv_buffer.getvalue()
+
+        col_d1, col_d2 = st.columns([1, 2])
+        with col_d1:
+            st.download_button(
+                label="📥 Download Predictions CSV",
+                data=csv_data,
+                file_name=f"churn_predictions_batch_{int(time.time())}.csv",
+                mime="text/csv",
+                use_container_width=True
+            )
+        with col_d2:
+            st.caption("Export contains original features, probabilities, predicted classes, and model provenance in standard CSV format.")
+
+    elif uploaded_file is None:
         st.markdown("""
         <div class="empty-state-box">
-            <div style="font-size: 1.8rem; margin-bottom: 8px;">🎯</div>
-            <div style="font-size: 1.05rem; font-weight: 600; color: #1e293b; margin-bottom: 4px;">Ready for Inference</div>
-            <div style="font-size: 0.88rem; max-width: 360px; margin: 0 auto;">
-                Adjust customer subscription metrics on the left and click <strong>Predict Churn Risk</strong> to run real-time inference.
+            <div style="font-size: 1.8rem; margin-bottom: 8px;">📊</div>
+            <div style="font-size: 1.05rem; font-weight: 600; color: #1e293b; margin-bottom: 4px;">No Batch Data Loaded</div>
+            <div style="font-size: 0.88rem; max-width: 440px; margin: 0 auto;">
+                Upload a CSV file containing <code>tenure_months</code> and <code>monthly_charges_usd</code> to analyze multiple customer accounts simultaneously.
             </div>
         </div>
         """, unsafe_allow_html=True)
