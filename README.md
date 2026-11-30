@@ -11,19 +11,25 @@
 
 ---
 
-## 🌐 Live Production Deployment
+## 🌟 Live Demo
 
-| Service | Environment | Live URL | Status |
-| :--- | :--- | :--- | :---: |
-| **Streamlit Web Dashboard** | Render Cloud (Oregon) | [https://retainai-frontend-ja3t.onrender.com](https://retainai-frontend-ja3t.onrender.com) | **Active / Online** |
-| **FastAPI Backend Health Probe** | Render Cloud (Oregon) | [https://retainai-backend-ug3l.onrender.com/health](https://retainai-backend-ug3l.onrender.com/health) | **Active / Online** |
-| **FastAPI Interactive Docs (Swagger)** | Render Cloud (Oregon) | [https://retainai-backend-ug3l.onrender.com/docs](https://retainai-backend-ug3l.onrender.com/docs) | **Active / Online** |
-| **Source Code Repository** | GitHub | [https://github.com/JENITTABLESSY23/retainai-churn-platform](https://github.com/JENITTABLESSY23/retainai-churn-platform) | **Main Branch** |
+> **Capstone Evaluation Links:** Explore the live deployed cloud platform or review the video demonstration showcasing real-time single customer churn prediction, batch CSV cohort inference, persistent SQLite prediction history, and live API observability monitoring:
+>
+> - **🚀 Launch Live Application:** [https://retainai-frontend-ja3t.onrender.com](https://retainai-frontend-ja3t.onrender.com)
+> - **🎥 Watch Live Demo Video:** [https://drive.google.com/file/d/1lotl3g98JmoX3aL1y2kBBrzy9Bm75EAQ/view?usp=sharing](https://drive.google.com/file/d/1lotl3g98JmoX3aL1y2kBBrzy9Bm75EAQ/view?usp=sharing)
+
+| Resource | Endpoint / Link | Status |
+| :--- | :--- | :---: |
+| **🚀 Launch Live Application** | [**https://retainai-frontend-ja3t.onrender.com**](https://retainai-frontend-ja3t.onrender.com) | **Active / Online** |
+| **🎥 Watch Live Demo Video** | [**Google Drive Video Walkthrough**](https://drive.google.com/file/d/1lotl3g98JmoX3aL1y2kBBrzy9Bm75EAQ/view?usp=sharing) | **HD Video Available** |
+| **FastAPI Backend Health Probe** | [`https://retainai-backend-ug3l.onrender.com/health`](https://retainai-backend-ug3l.onrender.com/health) | **200 OK** |
+| **FastAPI Interactive Docs (Swagger)** | [`https://retainai-backend-ug3l.onrender.com/docs`](https://retainai-backend-ug3l.onrender.com/docs) | **OpenAPI 3.1** |
+| **Source Code Repository** | [`https://github.com/JENITTABLESSY23/retainai-churn-platform`](https://github.com/JENITTABLESSY23/retainai-churn-platform) | **Main Branch** |
 
 ---
 
 ## Table of Contents
-- [🌐 Live Production Deployment](#-live-production-deployment)
+- [🌟 Live Demo](#-live-demo)
 - [1. Executive Summary & Problem Statement](#1-executive-summary--problem-statement)
 - [2. Key Features](#2-key-features)
 - [3. System Architecture](#3-system-architecture)
@@ -421,8 +427,9 @@ docker run --rm -p 8501:8501 -e API_URL="http://host.docker.internal:8000" retai
 
 The repository provides an Infrastructure-as-Code blueprint in [`render.yaml`](render.yaml) for automated one-click deployment on [Render](https://render.com).
 
-### Live Deployed Services
+### Live Deployed Services & Walkthrough
 - **Frontend Dashboard**: [https://retainai-frontend-ja3t.onrender.com](https://retainai-frontend-ja3t.onrender.com)
+- **Live Demo Video**: [Google Drive Video Walkthrough](https://drive.google.com/file/d/1lotl3g98JmoX3aL1y2kBBrzy9Bm75EAQ/view?usp=sharing)
 - **Backend API**: [https://retainai-backend-ug3l.onrender.com](https://retainai-backend-ug3l.onrender.com)
 - **Health Check**: [https://retainai-backend-ug3l.onrender.com/health](https://retainai-backend-ug3l.onrender.com/health)
 - **OpenAPI Documentation**: [https://retainai-backend-ug3l.onrender.com/docs](https://retainai-backend-ug3l.onrender.com/docs)
