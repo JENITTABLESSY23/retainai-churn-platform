@@ -268,12 +268,65 @@ st.markdown("""
 </style>
 """, unsafe_allow_html=True)
 
-# Default API URL resolution
-_raw_api_url = os.environ.get("API_URL", "http://localhost:8000").strip().rstrip("/")
-if _raw_api_url and not _raw_api_url.startswith(("http://", "https://")):
-    DEFAULT_API_URL = f"https://{_raw_api_url}"
-else:
-    DEFAULT_API_URL = _raw_api_url or "http://localhost:8000"
+# Default API URL resolution and fallback
+DEFAULT_FALLBACK_API_URL = "https://retainai-backend-ug3l.onrender.com"
+
+
+def normalize_api_url(raw_url: Optional[str]) -> str:
+    """Normalize and construct a complete, valid HTTPS/HTTP API backend URL.
+    
+    Ensures:
+    - Safe fallback to DEFAULT_FALLBACK_API_URL if missing, empty, or whitespace.
+    - Full HTTPS scheme including .onrender.com for Render-deployed backends.
+    - Hostname slugs without domain (e.g. 'retainai-backend-ug3l') are expanded to full .onrender.com FQDN.
+    - Generic service names ('retainai-backend') map cleanly to the active deployed fallback URL.
+    - Localhost / 127.0.0.1 development endpoints are preserved with their ports.
+    - Strips leading/trailing whitespace and trailing slashes.
+    """
+    if not raw_url:
+        return DEFAULT_FALLBACK_API_URL
+
+    url = str(raw_url).strip().rstrip("/")
+    if not url:
+        return DEFAULT_FALLBACK_API_URL
+
+    # Preserve local development environments
+    is_local = any(
+        local_host in url
+        for local_host in ("localhost", "127.0.0.1", "0.0.0.0")
+    )
+    if is_local:
+        if not url.startswith(("http://", "https://")):
+            return f"http://{url}"
+        return url
+
+    # Strip existing scheme to analyze the bare host
+    stripped = url
+    if stripped.startswith("https://"):
+        stripped = stripped[8:]
+    elif stripped.startswith("http://"):
+        stripped = stripped[7:]
+
+    # Remove any trailing path/slashes
+    host_only = stripped.split("/")[0].strip()
+
+    # Map generic blueprint service name to deployed backend URL
+    if host_only in ("retainai-backend", "retainai-backend.onrender.com"):
+        return DEFAULT_FALLBACK_API_URL
+
+    # If it contains onrender.com, enforce https://
+    if "onrender.com" in host_only:
+        return f"https://{host_only}"
+
+    # If it's a Render slug/hostname without dot (e.g. 'retainai-backend-ug3l')
+    if "." not in host_only:
+        return f"https://{host_only}.onrender.com"
+
+    # Any other valid domain
+    return f"https://{host_only}"
+
+
+DEFAULT_API_URL = normalize_api_url(os.environ.get("API_URL"))
 
 # Session state setup
 if "tenure" not in st.session_state:
@@ -400,13 +453,12 @@ def validate_and_parse_csv(df: pd.DataFrame) -> Tuple[bool, List[Dict[str, Any]]
 # --- Left Sidebar ---
 with st.sidebar:
     st.markdown("### ⚙️ Service Settings")
-    api_url = st.text_input(
+    raw_input_url = st.text_input(
         "FastAPI Backend URL",
         value=DEFAULT_API_URL,
         help="Inference API target endpoint."
-    ).strip().rstrip("/")
-    if api_url and not api_url.startswith(("http://", "https://")):
-        api_url = f"https://{api_url}"
+    )
+    api_url = normalize_api_url(raw_input_url)
 
     is_healthy, health_info, latency = check_api_health(api_url)
 

@@ -4,7 +4,7 @@
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688.svg)](https://fastapi.tiangolo.com/)
 [![Streamlit](https://img.shields.io/badge/Streamlit-1.40+-FF4B4B.svg)](https://streamlit.io/)
 [![Docker](https://img.shields.io/badge/Docker-Ready-2496ED.svg)](https://www.docker.com/)
-[![Tests](https://img.shields.io/badge/Pytest-58%20Passed-brightgreen.svg)](https://docs.pytest.org/)
+[![Tests](https://img.shields.io/badge/Pytest-74%20Passed-brightgreen.svg)](https://docs.pytest.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 > **RetainAI** is a production-ready, containerized Customer Churn Prediction & Retention Analytics platform designed to bridge machine learning model experimentation and production MLOps engineering. It couples an educational logistic regression inference core with a strictly validated FastAPI REST backend, a responsive Streamlit SaaS dashboard, SQLite prediction persistence, lightweight request observability telemetry, and multi-container Docker orchestration.
@@ -182,7 +182,8 @@ retainai-churn-platform/
     ├── test_batch.py             # 14 Batch prediction, CSV validator, and consistency tests
     ├── test_engine.py            # 8 Unit tests for inference math and type boundaries
     ├── test_history.py           # 8 SQLite database integration and query filter tests
-    └── test_monitoring.py        # 7 Telemetry middleware, latency, and isolation tests
+    ├── test_monitoring.py        # 7 Telemetry middleware, latency, and isolation tests
+    └── test_ui_config.py         # 16 Frontend URL normalization, slug expansion, and fallback tests
 ```
 
 ---
@@ -359,7 +360,7 @@ python -m streamlit run ui.py --server.port 8501
 
 ## 9. Testing & Quality Assurance
 
-The codebase includes **58 comprehensive automated tests** across 5 test suites covering input schemas, boundaries, mathematical logic, persistence, and telemetry.
+The codebase includes **74 comprehensive automated tests** across 6 test suites covering input schemas, boundaries, mathematical logic, persistence, telemetry, and frontend configuration.
 
 ### Run Test Suite
 ```bash
@@ -374,7 +375,8 @@ python -m pytest -v
 | **Inference Engine** | `tests/test_engine.py` | 8 | Mathematical z-score calculation, sigmoid evaluation, type assertions |
 | **SQLite History** | `tests/test_history.py` | 8 | Transaction safety, indexing, search filters, deletion safeguards |
 | **Telemetry** | `tests/test_monitoring.py` | 7 | Latency calculations, p95 buffer, prediction traffic isolation |
-| **Total** | | **58** | **All 58 Passed** |
+| **Frontend Config** | `tests/test_ui_config.py` | 16 | URL normalization, Render slug expansion, fallback resolution, localhost |
+| **Total** | | **74** | **All 74 Passed** |
 
 ### Run Standalone Baseline Check
 ```bash
